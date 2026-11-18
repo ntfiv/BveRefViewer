@@ -252,6 +252,8 @@ namespace BveRefViewer
         public Dictionary<string, string> Values;
         /// <summary>見出しの行と、セクションの最後の項目の行(1始まり)。</summary>
         public int HeaderLine, LastKeyLine;
+        /// <summary>項目 → 書かれている行(1始まり。同じ項目が複数あれば最後のもの)。</summary>
+        public Dictionary<string, int> KeyLines;
         /// <summary>同じファイルに [AutomaticBrakeSystem.dll] が既にあるか(あれば移行しない)。</summary>
         public bool HasNewSection;
         /// <summary>版ごとの「その版の DLL が知らない項目名」(DLL の無い版は null)。</summary>
@@ -549,6 +551,8 @@ namespace BveRefViewer
                     LastKeyLine = ini.KeyLines.Where(kv => kv.Key.StartsWith(sec.Key + "\n", StringComparison.OrdinalIgnoreCase))
                                              .Select(kv => kv.Value).DefaultIfEmpty(headerLine).Max(),
                     HasNewSection = ini.Sections.ContainsKey("AutomaticBrakeSystem.dll"),
+                    KeyLines = ini.KeyLines.Where(kv => kv.Key.StartsWith(sec.Key + "\n", StringComparison.OrdinalIgnoreCase))
+                                          .ToDictionary(kv => kv.Key.Substring(sec.Key.Length + 1), kv => kv.Value, StringComparer.OrdinalIgnoreCase),
                     Unknown = new List<string>[data.Commits.Count],
                 };
                 int min = int.MaxValue;
@@ -688,6 +692,20 @@ namespace BveRefViewer
         public List<string> Choices = new List<string>();
         /// <summary>車両の性能ファイル(PistonArea・ShoeFriction の値を取る)。</summary>
         public IniFile Params;
+        /// <summary>
+        /// 利用者が選んだ「参考にする設定」(新しい形の [AutomaticBrakeSystem.dll] を書いたファイル。例: 同じ車両の新しい版)。
+        /// null ならパック同梱の同じ方式の設定から、足りない必須の項目だけを借りる。
+        /// </summary>
+        public IniFile Reference;
+
+        /// <summary>参考の設定から移さない項目(音・ファイルの場所はその車両のフォルダの構成によるため。方式は別に書く)。</summary>
+        internal static bool IsNotTransplanted(string key)
+            => key.Equals("SystemType", StringComparison.OrdinalIgnoreCase)
+               || key.StartsWith("CombinedFormation", StringComparison.OrdinalIgnoreCase)
+               || key.Equals("SoundFilesRootPath", StringComparison.OrdinalIgnoreCase)
+               || key.Equals("PluginParametersFileName", StringComparison.OrdinalIgnoreCase)
+               || key.EndsWith("TxtFileName", StringComparison.OrdinalIgnoreCase)
+               || key.EndsWith("TxtSectionName", StringComparison.OrdinalIgnoreCase);
 
         public string Title => $"{Path.GetFileName(Vehicle.Vehicle.FullPath)} の [{Old.Section}]({Path.GetFileName(Old.File)})";
     }
@@ -907,9 +925,38 @@ namespace BveRefViewer
                 var fromParams = new List<string>();
                 var fromTemplate = new List<string>();
                 var unresolved = new List<string>();
+
+                // 参考にする設定が選ばれていれば、その [AutomaticBrakeSystem.dll] の項目を移す(音・ファイルの場所と方式は除く)。
+                // 古い設定に同じ項目があれば参考の値に置き換える。PistonArea・ShoeFriction は車両そのものの値なので、性能ファイルを優先する
+                var fromReference = new List<string>();
+                var replaced = new List<(string key, string oldVal, string newVal)>();
+                Dictionary<string, string> refSec = null;
+                if (c.Reference != null && c.Reference.Sections.TryGetValue("AutomaticBrakeSystem.dll", out refSec))
+                {
+                    string refSystem = c.Reference.Value("AutomaticBrakeSystem.dll", "SystemType");
+                    if (refSystem != null && !refSystem.Equals(c.Target, StringComparison.OrdinalIgnoreCase))
+                        Manual.Add($"{c.Title}: 参考にした設定の SystemType は {refSystem} です(移す先は {c.Target})。項目の意味が合わないことがあります");
+                    foreach (var kv in refSec)
+                    {
+                        if (DcConversion.IsNotTransplanted(kv.Key)) continue;
+                        if ((kv.Key == "PistonArea" || kv.Key == "ShoeFriction") && Clean(c.Params?.Value("Brake", kv.Key)) != null) continue;
+                        string val = Clean(kv.Value);
+                        if (val == null) continue;
+                        if (ob.Values.TryGetValue(kv.Key, out var oldVal))
+                        {
+                            if (!string.Equals(Clean(oldVal), val, StringComparison.Ordinal)) replaced.Add((kv.Key, Clean(oldVal), val));
+                        }
+                        else
+                        {
+                            lines.Add($"{kv.Key} = {val}");
+                            fromReference.Add(kv.Key);
+                        }
+                    }
+                }
+
                 foreach (var k in need.Distinct(StringComparer.OrdinalIgnoreCase))
                 {
-                    if (ob.Values.ContainsKey(k)) continue;
+                    if (ob.Values.ContainsKey(k) || fromReference.Contains(k, StringComparer.OrdinalIgnoreCase)) continue;
                     string val = null;
                     if (k == "PistonArea" || k == "ShoeFriction")
                     {
@@ -928,10 +975,10 @@ namespace BveRefViewer
                 {
                     Manual.Add($"{c.Title}: SystemType = {c.Target} に移すのに必要な {string.Join("・", unresolved)} の値が決まらないため、自動では移しません"
                         + (template == null ? "(パックが見つからないか、パックの PluginSettings に同じ方式の設定が無いため、値を借りられません)" : "")
-                        + "。古い書き方の項目名は新しい版と違うことがあるので、パック同梱の同じ方式の設定と見比べて書き直してください");
+                        + "。「参考にする設定」で同じ方式の新しい形の設定を選ぶか、パック同梱の同じ方式の設定と見比べて書き直してください");
                     continue;
                 }
-                if (template == null)
+                if (template == null && refSec == null)
                     Manual.Add($"{c.Title}: 入っているパックに SystemType = {c.Target} の設定(PluginSettings)が無いため、弁の項目は確かめていません");
 
                 // (1) Instructions.yml などの DLL の指定: Plugin\AirBrake\CLE\C26.dll → Plugin\AirBrake\AutomaticBrakeSystem.dll
@@ -961,17 +1008,33 @@ namespace BveRefViewer
                     Description = $"[{ob.Section}] → [AutomaticBrakeSystem.dll]、SystemType = {c.Target}",
                 });
 
-                // (3) 足りない項目を、セクションの最後の項目の後ろに足す
+                // (3) 参考の設定と値が違う項目は、参考の値に置き換える(元の値はコメントに残す)
+                foreach (var (key, oldVal, newVal) in replaced)
+                {
+                    if (!ob.KeyLines.TryGetValue(key, out int line)) continue;
+                    Edits.Add(new DcRepairEdit
+                    {
+                        File = ob.File, Line = line,
+                        Find = @"^\s*" + Regex.Escape(key) + @"\s*=.*$",
+                        Replace = $"{key} = {newVal}  ; 元は {oldVal}(BveRefViewer の応急修復で、参考にした設定の値に置き換えた)",
+                        Description = $"{key} を参考の設定の値に置き換え({oldVal} → {newVal})",
+                    });
+                }
+
+                // (4) 足りない項目を、セクションの最後の項目の後ろに足す
                 if (lines.Count > 0)
                 {
                     var src = new List<string>();
+                    if (fromReference.Count > 0) src.Add($"{string.Join("・", fromReference)} は参考にした {c.Reference.Path}");
                     if (fromParams.Count > 0) src.Add($"{string.Join("・", fromParams)} は性能ファイル {Path.GetFileName(c.Params.Path)} の [Brake]");
                     if (fromTemplate.Count > 0) src.Add($"{string.Join("・", fromTemplate)} はパック同梱の {RelativeToPack(template.Path)}(SystemType = {c.Target})");
-                    lines.Insert(0, $"; SystemType = {c.Target} に必要な項目(BveRefViewer の応急修復で追加)。値は " + string.Join("、", src) + " と同じ");
+                    lines.Insert(0, $"; SystemType = {c.Target} の項目(BveRefViewer の応急修復で追加)。値は " + string.Join("、", src) + " と同じ");
                     Edits.Add(new DcRepairEdit
                     {
                         File = ob.File, Line = ob.LastKeyLine, Insert = lines,
-                        Description = $"SystemType = {c.Target} に必要な {string.Join("・", fromParams.Concat(fromTemplate))} を追加",
+                        Description = fromReference.Count > 0
+                            ? $"参考の設定から {fromReference.Count} 項目" + (fromParams.Count + fromTemplate.Count > 0 ? $"、ほかに {string.Join("・", fromParams.Concat(fromTemplate))}" : "") + " を追加"
+                            : $"SystemType = {c.Target} に必要な {string.Join("・", fromParams.Concat(fromTemplate))} を追加",
                     });
                 }
             }

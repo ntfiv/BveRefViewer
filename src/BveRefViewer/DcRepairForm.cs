@@ -108,17 +108,75 @@ namespace BveRefViewer
                 {
                     if (Applied || !(combo.SelectedItem is string t)) return;
                     conv.Target = t;
-                    plan.Rebuild();
-                    txtPlan.Text = plan.Describe();
-                    txtPlan.Select(0, 0);
-                    btnApply.Enabled = chkAgree.Checked && plan.HasWork;
+                    RefreshPlan(conv);
                 };
                 panel.Controls.Add(label, 0, row);
                 panel.Controls.Add(combo, 1, row);
                 panel.Controls.Add(evidence, 2, row);
                 row++;
+
+                // 値を借りる設定: 既定はパック同梱の同じ方式の設定。同じ車両の新しい版など、新しい形の設定を選ぶと、その値を移す
+                var refRow = new FlowLayoutPanel { AutoSize = true, WrapContents = false, Margin = new Padding(16, 0, 3, 6) };
+                var refLabel = new Label { AutoSize = true, Margin = new Padding(3, 6, 6, 3) };
+                var btnRef = new Button { Text = "参考にする設定を選ぶ...", AutoSize = true };
+                var btnRefClear = new Button { Text = "パック同梱の設定に戻す", AutoSize = true, Enabled = false };
+                void ShowRef()
+                {
+                    refLabel.Text = conv.Reference == null
+                        ? "値を借りる設定: パック同梱の同じ方式の設定(足りない必須の項目だけ)"
+                        : "値を借りる設定: " + conv.Reference.Path + "(項目をまとめて移す)";
+                    btnRefClear.Enabled = conv.Reference != null && !Applied;
+                }
+                ShowRef();
+                btnRef.Click += (s, e) =>
+                {
+                    if (Applied) return;
+                    using (var dlg = new OpenFileDialog
+                    {
+                        Title = "参考にする設定(新しい形の [AutomaticBrakeSystem.dll] が書かれたファイル)を選ぶ",
+                        Filter = "設定ファイル (*.txt)|*.txt|すべてのファイル (*.*)|*.*",
+                        InitialDirectory = System.IO.Path.GetDirectoryName(conv.Old.File),
+                    })
+                    {
+                        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                        var ini = IniFile.Load(dlg.FileName);
+                        if (ini == null || !ini.Sections.ContainsKey("AutomaticBrakeSystem.dll"))
+                        {
+                            MessageBox.Show(this, "このファイルには [AutomaticBrakeSystem.dll] がありません。\r\n新しい形のブレーキの設定が書かれたファイル(PluginParameters.txt など)を選んでください。",
+                                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            return;
+                        }
+                        conv.Reference = ini;
+                        // 参考の設定の方式が移す先と違えば、合わせるか聞く
+                        string refSystem = ini.Value("AutomaticBrakeSystem.dll", "SystemType");
+                        if (refSystem != null && !refSystem.Equals(conv.Target, StringComparison.OrdinalIgnoreCase)
+                            && conv.Choices.Contains(refSystem.ToUpperInvariant())
+                            && MessageBox.Show(this, $"参考にする設定の方式は SystemType = {refSystem} です。移す先も {refSystem.ToUpperInvariant()} にしますか?",
+                                   Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                        {
+                            conv.Target = refSystem.ToUpperInvariant();
+                            combo.SelectedItem = conv.Target; // SelectedIndexChanged で作り直される
+                        }
+                        ShowRef();
+                        RefreshPlan(conv);
+                    }
+                };
+                btnRefClear.Click += (s, e) => { conv.Reference = null; ShowRef(); RefreshPlan(conv); };
+                refRow.Controls.AddRange(new Control[] { refLabel, btnRef, btnRefClear });
+                panel.Controls.Add(refRow, 0, row);
+                panel.SetColumnSpan(refRow, 3);
+                row++;
             }
             return panel;
+        }
+
+        /// <summary>移す先・参考の設定を変えたら、書き換えの内容を作り直して表示する。</summary>
+        private void RefreshPlan(DcConversion changed)
+        {
+            plan.Rebuild();
+            txtPlan.Text = plan.Describe();
+            txtPlan.Select(0, 0);
+            btnApply.Enabled = chkAgree.Checked && plan.HasWork && !Applied;
         }
 
         private void Apply()

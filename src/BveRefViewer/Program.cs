@@ -27,8 +27,10 @@ namespace BveRefViewer
             if (args.Length >= 3 && args[0] == "--dcrepair")
             {
                 int ti = Array.IndexOf(args, "--target");
+                int ri = Array.IndexOf(args, "--ref");
                 return DcRepair(args[1], args[2], Array.IndexOf(args, "--apply") >= 0,
-                                ti >= 0 && ti + 1 < args.Length ? args[ti + 1].ToUpperInvariant() : null);
+                                ti >= 0 && ti + 1 < args.Length ? args[ti + 1].ToUpperInvariant() : null,
+                                ri >= 0 && ri + 1 < args.Length ? args[ri + 1] : null);
             }
 
             Application.EnableVisualStyles();
@@ -119,14 +121,19 @@ namespace BveRefViewer
             return 0;
         }
 
-        private static int DcRepair(string input, string output, bool apply, string target)
+        private static int DcRepair(string input, string output, bool apply, string target, string reference)
         {
             var root = new RefScanner().ScanRoot(input);
             var dc = DcPackAnalysis.Run(root);
             var plan = DcRepairPlan.Build(dc);
-            if (target != null && plan.Conversions.Count > 0)
+            if ((target != null || reference != null) && plan.Conversions.Count > 0)
             {
-                foreach (var c in plan.Conversions) c.Target = target;
+                var refIni = reference != null ? IniFile.Load(Path.GetFullPath(reference)) : null;
+                foreach (var c in plan.Conversions)
+                {
+                    if (target != null) c.Target = target;
+                    if (refIni != null) c.Reference = refIni;
+                }
                 plan.Rebuild();
             }
             var sb = new StringBuilder();
