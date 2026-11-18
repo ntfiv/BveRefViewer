@@ -17,6 +17,8 @@ namespace BveRefViewer
         public readonly List<RefNode> AtsExVehiclePlugins = new List<RefNode>();
         public readonly List<RefNode> AtsExMapPlugins = new List<RefNode>();
         public readonly List<LibraryUse> Libraries = new List<LibraryUse>();
+        /// <summary>気動車車両パック(BveDcTrainPack)を使う車両の照合結果。</summary>
+        public List<DcPackVehicle> DcVehicles = new List<DcPackVehicle>();
 
         public bool UsesAtsEx => AtsExVehiclePlugins.Count > 0 || AtsExMapPlugins.Count > 0
                                  || Vehicles.Any(v => v.Vehicle.UsesAtsEx);
@@ -181,9 +183,10 @@ namespace BveRefViewer
         // 組み立て
         // ------------------------------------------------------------------
 
-        public static DataSummary Build(RefNode root, List<LibraryDef> defs)
+        public static DataSummary Build(RefNode root, List<LibraryDef> defs, List<DcPackVehicle> dcVehicles = null)
         {
             var s = new DataSummary();
+            if (dcVehicles != null) s.DcVehicles = dcVehicles;
             var uses = new Dictionary<string, LibraryUse>(StringComparer.OrdinalIgnoreCase);
 
             void Walk(RefNode n, string packageRoot)
@@ -272,10 +275,55 @@ namespace BveRefViewer
                     : string.Join(" / ", labels.Select(g => $"{g.Key} {g.Count()}")));
             }
             parts.Add(UsesAtsEx ? "AtsEX 使用" : "AtsEX なし");
+            if (DcVehicles.Count > 0)
+            {
+                // 例: 「気動車パック 最新版○」「気動車パック 最新版×(〜a1667cf(2024-09-18))」
+                var data = DcPackData.Instance;
+                string s = "気動車パック ";
+                if (DcVehicles.Any(v => !v.Installed.Ok)) s += "今のパックで× / ";
+                if (DcVehicles.All(v => v.LatestOk)) s += "最新版○";
+                else
+                {
+                    var bad = DcVehicles.First(v => !v.LatestOk);
+                    s += $"最新版×(使える版 {data.Ranges(i => bad.ByCommit[i].Ok, 1)})";
+                }
+                parts.Add(s);
+            }
             var known = Libraries.Where(l => l.Known).ToList();
             parts.Add(known.Count == 0 ? "外部ライブラリなし"
                 : "外部: " + string.Join("、", known.Select(l => l.Name + (l.Missing == 0 ? "" : l.Missing == l.References ? "(見つからない)" : "(一部不足)"))));
             return string.Join("   |   ", parts);
+        }
+
+        /// <summary>「■ 気動車車両パック」の欄: 入っているパックの版、車両ごとの今のパック・最新版での結果と使える版。</summary>
+        private void AppendDcPack(StringBuilder sb)
+        {
+            var data = DcPackData.Instance;
+            sb.AppendLine("■ 気動車車両パック(BveDcTrainPack)");
+            sb.AppendLine($"  最新版: {data.Latest.Label}(同梱のデータは全 {data.Commits.Count} 版。それより新しい版は分からない)");
+            foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
+                sb.AppendLine($"  入っているパック: {p.Dir}");
+            foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
+                sb.AppendLine($"    → {p.Describe(data)}");
+            foreach (var v in DcVehicles)
+            {
+                string brake = v.Brakes.Count == 0 ? "" : "   ブレーキ: " + string.Join("、", v.Brakes.Select(b => $"{b.Kind} = {b.Value}").Distinct());
+                sb.AppendLine($"  {Path.GetFileName(v.Vehicle.FullPath)}   パックのファイル {v.Refs.Count} 個を参照{brake}");
+                sb.AppendLine($"    今のパック  {(v.Installed.Ok ? "○" : "×  " + v.Installed.Describe())}"
+                              + (v.InstalledBrakeUnknown ? "(ブレーキの必須項目は確かめられない)" : ""));
+                sb.AppendLine($"    最新版      {(v.LatestOk ? "○" : "×  " + v.LatestCheck.Describe())}");
+                sb.AppendLine($"    使える版    {data.Ranges(i => v.ByCommit[i].Ok)}");
+                foreach (var n in v.Notes) sb.AppendLine("    ⚠ " + n);
+            }
+            sb.AppendLine("  ※ 車両が参照しているパックのファイルと、[AutomaticBrakeSystem.dll] に書いたブレーキの必須項目を、");
+            sb.AppendLine("     パックの全版と照合した推定。読み込みで止まらないかまでで、BVE での動き方(ブレーキの効きなど)は分からない。");
+            if (DcVehicles.Any(v => !v.LatestOk))
+            {
+                var plan = DcRepairPlan.Build(DcVehicles);
+                sb.AppendLine(plan.HasWork
+                    ? $"  最新版への応急修復: 自動で直せる項目 {plan.Edits.Count} 件、手で直す必要がある項目 {plan.Manual.Count} 件(「気動車パックの応急修復...」で確認)"
+                    : $"  最新版への応急修復: 自動で直せる項目はありません(手で直す必要がある項目 {plan.Manual.Count} 件)");
+            }
         }
 
         /// <summary>概要タブ・--dump に出す説明文。</summary>
@@ -309,6 +357,12 @@ namespace BveRefViewer
                 }
             }
             sb.AppendLine();
+
+            if (DcVehicles.Count > 0)
+            {
+                AppendDcPack(sb);
+                sb.AppendLine();
+            }
 
             sb.AppendLine("■ 外部ライブラリ・共有データ(車両・路線のフォルダの外から読んでいるもの)");
             if (Libraries.Count == 0) sb.AppendLine("  ありません");

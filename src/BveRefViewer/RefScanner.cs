@@ -129,7 +129,7 @@ namespace BveRefViewer
         private static void MarkExternal(RefNode node, string packageRoot)
         {
             bool topRoute = node.Kind == FileKind.Route && node.Parent?.Kind != FileKind.Route;
-            if (node.Kind == FileKind.Vehicle && node.Exists)
+            if (IsLoadedVehicle(node))
             {
                 node.VehicleRoot = GuessVehicleRoot(node);
                 packageRoot = node.VehicleRoot;
@@ -148,10 +148,17 @@ namespace BveRefViewer
             foreach (var c in node.Children) MarkExternal(c, packageRoot);
 
             // 車両と、最上位の路線(マッププラグイン)について、AtsEXを使っているかを記録する
-            if (node.Kind == FileKind.Vehicle || topRoute)
+            if (IsLoadedVehicle(node) || topRoute)
                 node.UsesAtsEx = node.DescendantsAndSelf().Any(d =>
                     d.Kind == FileKind.AtsExPluginList || (d.Kind == FileKind.AtsPlugin && IsAtsExCaller(d.FullPath)));
         }
+
+        /// <summary>
+        /// 実際に読み込まれる車両ファイルか。プラグインの設定でフォルダが指定されていて、その中身の一覧に
+        /// 車両ファイルが並んでいるだけのもの(中身は読まない)は除く。
+        /// </summary>
+        internal static bool IsLoadedVehicle(RefNode n)
+            => n.Kind == FileKind.Vehicle && n.Exists && n.Parent?.Kind != FileKind.Folder;
 
         /// <summary>
         /// 車両フォルダを推定する。基本は車両ファイルのあるフォルダだが、車両ファイルが
@@ -789,7 +796,8 @@ namespace BveRefViewer
             // (同じフォルダの他のファイルは推定しない)
             //   PluginOrganizer.dll → Instructions.yml、PluginOrganizer64.dll → Instructions64.yml
             //   PluginConverter.dll → PluginConverter.xml、PluginConverter_A0.dll → PluginConverter_A0.xml
-            string fixedConfig = PluginOrganizerConfigName(node.FullPath) ?? PluginConverterConfigName(node.FullPath);
+            bool organizer = PluginOrganizerConfigName(node.FullPath) != null;
+            string fixedConfig = organizer ? OrganizerInstructionFile(node.FullPath) : PluginConverterConfigName(node.FullPath);
             if (fixedConfig != null)
             {
                 string cfg = Path.Combine(Path.GetDirectoryName(node.FullPath), fixedConfig);
@@ -800,12 +808,13 @@ namespace BveRefViewer
                     Exists = File.Exists(cfg),
                     Kind = FileKind.PluginConfig,
                     ExpectedArch = node.ExpectedArch,
-                    Note = PluginOrganizerConfigName(node.FullPath) != null ? "PluginOrganizerの設定" : "PluginConverterの設定",
+                    Note = organizer ? "PluginOrganizerの設定" : "PluginConverterの設定",
                 };
                 if (!child.Exists) child.Warnings.Add("ファイルが見つかりません");
                 else explicitRefs.Add(cfg);
                 node.AddChild(child);
                 Expand(child, depth + 1);
+                if (organizer) AttachPluginParameters(node);
                 return;
             }
 
@@ -1345,6 +1354,39 @@ namespace BveRefViewer
                     if (p.Length > 0) AddReference(node, p, "DLL", null, i + 1, baseDir, null, true, depth);
                 }
             }
+        }
+
+        /// <summary>
+        /// PluginOrganizer が読む命令のファイル名。同じフォルダの PluginParameters.txt の
+        /// [PluginOrganizer.dll] InstructionFileName に書いてあればそれ、無ければ既定の名前。
+        /// </summary>
+        private static string OrganizerInstructionFile(string dllPath)
+        {
+            string name = PluginOrganizerConfigName(dllPath);
+            var p = IniFile.Load(Path.Combine(Path.GetDirectoryName(dllPath), PluginParametersName));
+            string v = p?.Value(Path.GetFileName(dllPath), "InstructionFileName");
+            return !string.IsNullOrWhiteSpace(v) && v.IndexOfAny(Path.GetInvalidFileNameChars()) < 0 ? v : name;
+        }
+
+        /// <summary>PluginOrganizer と、それが読み込む気動車車両パック(BveDcTrainPack)などのプラグインが読む設定。</summary>
+        internal const string PluginParametersName = "PluginParameters.txt";
+
+        /// <summary>
+        /// PluginOrganizer の DLL と同じフォルダの PluginParameters.txt を付ける(あれば)。
+        /// プラグインごとの独自の書き方(音のフォルダからの相対パスなど)が多いので、中身の参照はたどらない。
+        /// </summary>
+        private void AttachPluginParameters(RefNode organizer)
+        {
+            string path = Path.Combine(Path.GetDirectoryName(organizer.FullPath), PluginParametersName);
+            if (!File.Exists(path)) return;
+            var node = organizer.AddChild(new RefNode
+            {
+                FullPath = path, RawValue = PluginParametersName, Exists = true,
+                Kind = FileKind.PluginConfig, NotExpanded = true,
+                Note = "プラグインの設定。中の参照はたどらない",
+            });
+            ReadHeaderInfo(node);
+            explicitRefs.Add(path);
         }
 
         /// <summary>PluginOrganizerのDLLなら、それが読む設定ファイル名を返す(それ以外はnull)。</summary>

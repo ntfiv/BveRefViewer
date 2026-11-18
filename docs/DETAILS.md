@@ -71,7 +71,7 @@ DLL と同じフォルダにあり、**名前が DLL と対応する**設定フ�
 | プラグイン | 読むファイル |
 |---|---|
 | DetailManager / ATS Plugin Multiplexer | `detailmodules.txt` に書かれた DLL を子プラグインとしてたどる。子プラグインのビット数も確認する |
-| PluginOrganizer | `PluginOrganizer.dll` は `Instructions.yml`、`PluginOrganizer64.dll` は `Instructions64.yml` だけ。`run` の引数を子プラグインとしてたどり、`copy` のコピー元はフォルダとして中身を表示。v1.0(`- run x.dll`)と v1.1(`- cmd:` の下に並べる形)の両方に対応 |
+| PluginOrganizer | `PluginOrganizer.dll` は `Instructions.yml`、`PluginOrganizer64.dll` は `Instructions64.yml` だけ(同じフォルダの `PluginParameters.txt` の `[PluginOrganizer.dll] InstructionFileName` に別の名前が書いてあればそれ)。`run` の引数を子プラグインとしてたどり、`copy` のコピー元はフォルダとして中身を表示。v1.0(`- run x.dll`)と v1.1(`- cmd:` の下に並べる形)の両方に対応。同じフォルダの `PluginParameters.txt` も子に付ける(プラグインごとの独自の書き方が多いので、中の参照はたどらない) |
 | PluginConverter | `PluginConverter*.dll` と同じ名前の XML だけ。`<DLL><Path>～</Path></DLL>` の DLL を ATS プラグインとしてたどる(`<!-- -->` 内は無視) |
 
 ### AtsEX
@@ -106,6 +106,57 @@ ATS プラグインの関数の検査はしません。`AtsEx64` のようなフ
 
 - 指定されたプラグインが見つからない・ビット数が違うときは、その側を × にします。
 - 車両ファイル 2.00 形式で BVE5 が ○ のときは、「BVE 5.8 が必要」と注記します。
+
+## 気動車車両パック(BveDcTrainPack)の版の推定
+
+### 同梱のデータ
+
+`src\BveRefViewer\DcTrainPack.dat`(exe に埋め込み)に、パックの全コミットについて次をまとめてある。
+[tools/DcPackData](../tools/DcPackData/README.md) でパックの Git の履歴から作る。
+
+- 各版にあったファイル(パックのフォルダからの相対パス)
+- `Plugin`・`Plugin64` の DLL の中身(git の blob id。入っているパックの版を見分けるのに使う)
+- `AutomaticBrakeSystem.dll` が知っている `SystemType`・`CombinedFormationType` と、`SystemType` ごとの必須の項目
+  (DLL の設定クラス `VclsSettings…` のプロパティのうち、既定値の属性 `UseDefaultOnLost` が付いていないもの。DLL は実行せず、メタデータだけを読む)
+- 方式ごとの古いブレーキ DLL(`C26.dll`・`DA.dll` など)が知っている設定の項目名
+- 名前が変わっただけのファイル(応急修復で書き換える)と、消えたファイルの移行先の案内
+
+### 照合のしかた
+
+車両ごとに、次の2つを集めて、全版と照合する。
+
+- **パックへの参照**: 参照ツリーのうち、車両側のファイルからパックのフォルダ(名前が `BveDcTrainPack` で始まるフォルダ)の中を
+  指しているもの(パックの中のファイルどうしの参照は見ない)と、`PluginParameters.txt` の値でパックの中を指しているもの
+  (`CombinedFormationPluginParametersRootPath` + `[AutomaticBrakeSystem.dll.Car.N] PluginParametersFileName` を含む)
+- **ブレーキの設定**: `PluginParameters.txt` の `[AutomaticBrakeSystem.dll]` の `SystemType`・`CombinedFormationType` と、書かれている項目。
+  編成の書き方で各車の設定が車両側のファイルなら、そのファイルの `SystemType` も見る
+
+ある版で「使える」とするのは、次をすべて満たすとき。
+
+- 参照しているパックのファイルが、その版にすべてある
+- `SystemType`・`CombinedFormationType` の名前を、その版の `AutomaticBrakeSystem.dll` が知っている
+- `SystemType` の必須の項目が、すべて書かれている(余分な項目は読み飛ばされるので見ない)
+- 古いブレーキ DLL の設定(`[C26.dll]` など)は、書かれた項目名のうち、その版の DLL が知らないものの数が、
+  いちばん合う版より3つ以上多くない(古い DLL は必須の項目を読み出せないので、項目名の世代の違いで推定する)
+
+「今のパック」は、ディスク上のパックのファイルの有無と、入っている `AutomaticBrakeSystem.dll` と同じ中身の版の必須項目で照合する。
+入っているパックの版は、DLL の中身と、ノッチ曲線(`Notch\`)・`PluginSettings\` のファイルの有無が一致する版を探して決める。
+
+- 結果は「概要」と `--dump` の「■ 気動車車両パック」に出る。今のパックで読み込めない車両には、ツリーで警告を付ける
+- エンジンの DLL の項目と、弁ごとの項目(`BrksSettings…`)は見ない。BVE での動き方も分からない
+
+### 最新版への応急修復
+
+最新版で × の車両について、次を自動で直す。それ以外は「手で直す必要がある項目」として案内だけを出す。
+
+| 直すもの | 直し方 |
+|---|---|
+| `SystemType` の必須の項目のうち `PistonArea`・`ShoeFriction` が無い | 車両の性能ファイル(`Parameters =`)の `[Brake]` にある同じ名前の値を、`[AutomaticBrakeSystem.dll]` の最後の項目の後ろに足す(コメント行も1行足す)。性能ファイルにも無ければ手で直す |
+| 名前が変わっただけのファイルを参照している(`Notch\Dmf15Hsa_Dw10_2995_810\` → `_2995_820\`) | 参照している行のフォルダ名を書き換える(新しい名前のファイルが最新版にあるときだけ) |
+
+- 書き換える前のファイルは「元の名前.bak_日時」として残す。文字コード・BOM・改行の形は元のファイルに合わせる
+- 修復の画面には改造にあたることの注意を必ず表示し、「上の注意を理解したうえで、ファイルを書き換えます」にチェックしたときだけ実行できる
+- 今入っているパックが最新版でなければ、修復後は最新版のパックが必要になる旨を注意に出す
 
 ## 車両フォルダ・路線フォルダ(外部ファイルの判定)
 
@@ -160,5 +211,10 @@ BveRefViewer.exe --shot <シナリオか車両ファイル> <出力.png> [ファ
           during        読み込み開始の約1秒後(読み込み中の表示)を撮る
           cancel        約1秒後にキャンセルして撮る
           reload-cancel 読み込み後に再読み込みし、0.5秒後にキャンセルして撮る
+          dcrepair      気動車車両パックの応急修復の画面を撮る(書き換えはしない)
     --shot では「最近のファイル」と「テクスチャも確認」の設定は書き換えない。
+
+BveRefViewer.exe --dcrepair <シナリオか車両ファイル> <出力.txt> [--apply]
+    気動車車両パック最新版への応急修復の計画(書き換える行の前と後、手で直す項目)を書き出す。
+    --apply を付けると書き換えも行う(確認用。改造にあたることの注意は出力の先頭に必ず書く)。
 ```

@@ -16,6 +16,8 @@
   <ItemGroup>
     <!-- 外部ライブラリの名前の一覧(利用者が書き足せるよう、exeと同じフォルダに置く) -->
     <None Include="libraries.txt" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 気動車車両パック BveDcTrainPack の版の情報(tools\DcPackData で生成) -->
+    <EmbeddedResource Include="DcTrainPack.dat" LogicalName="DcTrainPack.dat" />
   </ItemGroup>
 
 </Project>

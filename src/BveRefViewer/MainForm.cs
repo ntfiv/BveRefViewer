@@ -50,6 +50,13 @@ namespace BveRefViewer
             BackColor = SystemColors.Window, BorderStyle = BorderStyle.None,
         };
         private readonly ListView libList = NewListView();
+        // 気動車車両パック最新版への応急修復(最新版で読み込めない車両があるときだけ出す)
+        private readonly Button btnDcRepair = new Button
+        {
+            Text = "気動車車両パック最新版への応急修復...(改造にあたります。内容と注意を確認してから実行)",
+            Dock = DockStyle.Top, Height = 30, Visible = false, BackColor = Color.FromArgb(255, 238, 230),
+        };
+        private List<DcPackVehicle> dcVehicles;
         private readonly List<DataSummary.LibraryDef> libraryDefs = DataSummary.LoadLibraryDefs();
         private TabPage tabSummary;
 
@@ -238,8 +245,10 @@ namespace BveRefViewer
             };
             txtSummary.Font = new Font("MS Gothic", 10F);
             tabSummary.Controls.Add(txtSummary);
+            tabSummary.Controls.Add(btnDcRepair);
             tabSummary.Controls.Add(libNote);
             tabSummary.Controls.Add(libList);
+            btnDcRepair.Click += (s, e) => ShowDcRepair();
 
             tabs.TabPages.AddRange(new[] { tabTree, tabSummary, tabVehicleList, tabRouteList, tabUnref });
             split.Panel1.Controls.Add(tabs);
@@ -374,11 +383,15 @@ namespace BveRefViewer
                     var t = Stopwatch.StartNew();
                     var scanner = new RefScanner { CheckTextures = textures, Token = cts.Token, Progress = progress };
                     var r = scanner.ScanRoot(path);
+                    // 気動車車両パックの照合(パックの DLL を読むので、ここで行う。車両に警告を付けるのでツリーを作る前に)
+                    cts.Token.ThrowIfCancellationRequested();
+                    ((IProgress<ScanProgress>)progress).Report(new ScanProgress { Phase = "気動車車両パックを照合しています" });
+                    var dc = DcPackAnalysis.Run(r);
                     scanMs = t.ElapsedMilliseconds;
                     t.Restart();
                     var unref = FindUnreferenced(r, cts.Token, progress);
                     unrefMs = t.ElapsedMilliseconds;
-                    return (root: r, unref);
+                    return (root: r, unref, dc);
                 }, cts.Token);
                 if (id != loadId) return; // 途中で別のファイルが開かれた
 
@@ -387,6 +400,7 @@ namespace BveRefViewer
                 var ui = Stopwatch.StartNew();
                 AudioPreview.Stop();
                 root = result.root;
+                dcVehicles = result.dc;
                 currentFile = root.FullPath;
                 txtPath.Text = currentFile;
                 Text = "BVE 参照ファイルビューア - " + Path.GetFileName(currentFile);
@@ -480,10 +494,13 @@ namespace BveRefViewer
         /// <summary>動くBVE・AtsEX・外部ライブラリの要約を、ツリーの上の行と「概要」タブに出す。</summary>
         private void ShowDataSummary()
         {
-            var sum = DataSummary.Build(root, libraryDefs);
+            var sum = DataSummary.Build(root, libraryDefs, dcVehicles);
             lblSummary.Text = sum.OneLine();
             bool libMissing = sum.Libraries.Any(l => l.Known && l.Missing > 0);
-            lblSummary.ForeColor = libMissing ? Color.Firebrick : SystemColors.ControlText;
+            bool dcBad = sum.DcVehicles.Any(v => !v.Installed.Ok);
+            lblSummary.ForeColor = libMissing || dcBad ? Color.Firebrick : SystemColors.ControlText;
+            // 気動車パックの最新版で読み込めない車両があるときだけ、応急修復のボタンを出す
+            btnDcRepair.Visible = sum.DcVehicles.Any(v => !v.LatestOk);
             txtSummary.Text = sum.Report(); // AppendLine で作るので、改行はそのままテキストボックスで使える
             txtSummary.Select(0, 0); // 全体が選択された状態で表示されないように
 
@@ -503,6 +520,45 @@ namespace BveRefViewer
                 libList.Items.Add(item);
             }
             libList.EndUpdate();
+        }
+
+        /// <summary>気動車車両パック最新版への応急修復の画面を開く。書き換えたら読み込み直す。</summary>
+        private void ShowDcRepair()
+        {
+            if (dcVehicles == null || IsLoading) return;
+            var plan = DcRepairPlan.Build(dcVehicles);
+            using (var f = new DcRepairForm(plan))
+            {
+                f.ShowDialog(this);
+                if (f.Applied && currentFile != null) LoadFile(currentFile);
+            }
+        }
+
+        /// <summary>表示確認用(--shot): 応急修復の画面を開いて撮る。</summary>
+        internal void ShowDcRepairForTest(string pngPath)
+        {
+            if (dcVehicles == null) return;
+            using (var f = new DcRepairForm(DcRepairPlan.Build(dcVehicles)))
+            {
+                f.Shown += (s, e) =>
+                {
+                    // 表示し終わる(ウインドウが半透明から戻る)のを待ってから撮る
+                    var t = new System.Windows.Forms.Timer { Interval = 800 };
+                    t.Tick += (s2, e2) =>
+                    {
+                        t.Stop();
+                        var r = f.RectangleToScreen(f.ClientRectangle);
+                        using (var bmp = new Bitmap(r.Width, r.Height))
+                        {
+                            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                            bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        f.Close();
+                    };
+                    t.Start();
+                };
+                f.ShowDialog(this);
+            }
         }
 
         /// <summary>読み込み後のステータスバー: 車両と路線に分けた件数と、かかった時間。</summary>
@@ -628,7 +684,7 @@ namespace BveRefViewer
             foreach (var kv in treeNodeOf)
             {
                 var n = kv.Key;
-                if (n.Parent == null || n.Kind == FileKind.Scenario || n.Kind == FileKind.Vehicle)
+                if (n.Parent == null || n.Kind == FileKind.Scenario || RefScanner.IsLoadedVehicle(n))
                     kv.Value.Expand();
                 // 路線の中の問題では自動で開かない(数が多くなりがちなので。問題数は路線ノードの表示で分かる)
                 if (n.HasProblem && !IsInRoute(n))
@@ -783,7 +839,7 @@ namespace BveRefViewer
 
             // 調べるフォルダ: 車両フォルダ(入れ子になっているものはまとめる)
             var dirs = root.DescendantsAndSelf()
-                .Where(n => n.Exists && n.Kind == FileKind.Vehicle)
+                .Where(RefScanner.IsLoadedVehicle)
                 .Select(n => (n.VehicleRoot ?? Path.GetDirectoryName(n.FullPath)).TrimEnd('\\') + "\\")
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .OrderBy(d => d.Length)
@@ -914,7 +970,7 @@ namespace BveRefViewer
             info.AppendLine($"種類: {FileKindText.Label(n)}" + (n.Inferred ? "(プラグインと同じフォルダにあるため推定)" : ""));
             info.AppendLine("パス: " + n.FullPath);
             if (n.VehicleRoot != null) info.AppendLine("車両フォルダ: " + n.VehicleRoot);
-            if (n.Kind == FileKind.Vehicle && n.Exists)
+            if (RefScanner.IsLoadedVehicle(n))
                 info.AppendLine("AtsEX: " + (n.UsesAtsEx ? "使用している" : "使用していない"));
             if (n.External) info.AppendLine(IsInRoute(n) ? "場所: 路線フォルダの外" : "場所: 車両フォルダの外");
             if (n.RouteRoot != null) info.AppendLine("路線フォルダ: " + n.RouteRoot);

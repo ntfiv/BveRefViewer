@@ -23,6 +23,12 @@ namespace BveRefViewer
         public bool IsBveTs;
         /// <summary>ヘッダーの文字コード指定が、ファイルの実際の文字コードと違うときの警告文。合っていればnull。</summary>
         public string EncodingWarning;
+        /// <summary>読むのに使った文字コード(書き戻すときに同じものを使う)。</summary>
+        public Encoding Encoding;
+        /// <summary>BOM 付きだったか。</summary>
+        public bool HasBom;
+        /// <summary>改行が CR+LF だったか(書き戻すときに同じものを使う)。</summary>
+        public bool CrLf;
     }
 
     /// <summary>
@@ -151,10 +157,12 @@ namespace BveRefViewer
                 {
                     text = StrictUtf8.GetString(bytes, offset, bytes.Length - offset);
                     encName = IsAscii(bytes) ? "ASCII" : "UTF-8 (自動判定)";
+                    enc = new UTF8Encoding(false);
                 }
                 catch (DecoderFallbackException)
                 {
-                    text = Encoding.GetEncoding(932).GetString(bytes, offset, bytes.Length - offset);
+                    enc = Encoding.GetEncoding(932);
+                    text = enc.GetString(bytes, offset, bytes.Length - offset);
                     encName = "Shift_JIS (自動判定)";
                 }
             }
@@ -164,6 +172,9 @@ namespace BveRefViewer
                 Lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'),
                 EncodingName = encName,
                 EncodingWarning = warning,
+                Encoding = enc,
+                HasBom = offset > 0,
+                CrLf = HasCrLf(text),
             };
             if (result.Lines.Length > 0 && result.Lines[0].Length > 0 && result.Lines[0][0] == '﻿')
                 result.Lines[0] = result.Lines[0].Substring(1);
@@ -210,6 +221,13 @@ namespace BveRefViewer
                 sb.Append(b < 0x80 ? (char)b : '?');
             }
             return sb.ToString();
+        }
+
+        /// <summary>改行が CR+LF か(改行が無いファイルも、Windows の標準の CR+LF とみなす)。</summary>
+        private static bool HasCrLf(string text)
+        {
+            int lf = text.IndexOf('\n');
+            return lf < 0 || (lf > 0 && text[lf - 1] == '\r');
         }
 
         private static readonly Encoding StrictSjis =

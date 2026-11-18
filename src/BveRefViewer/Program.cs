@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows.Forms;
 
@@ -19,6 +20,11 @@ namespace BveRefViewer
         {
             if (args.Length >= 3 && args[0] == "--dump")
                 return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0);
+
+            // 「--dcrepair 入力 出力.txt [--apply]」: 気動車車両パック最新版への応急修復の計画を書き出す。
+            // --apply を付けると書き換えも行う(確認用。注意書きは出力の先頭に必ず書く)
+            if (args.Length >= 3 && args[0] == "--dcrepair")
+                return DcRepair(args[1], args[2], Array.IndexOf(args, "--apply") >= 0);
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -66,7 +72,8 @@ namespace BveRefViewer
                         if (action == "summary") form.ShowSummaryTabForTest();
                         if (action != null && action.StartsWith("tab") && int.TryParse(action.Substring(3), out int tabNo)) form.ShowTabForTest(tabNo);
                         Application.DoEvents();
-                        form.SaveScreenshot(args[2]);
+                        if (action == "dcrepair") form.ShowDcRepairForTest(args[2]); // 応急修復の画面を撮る(書き換えはしない)
+                        else form.SaveScreenshot(args[2]);
                         form.Close();
                     };
                     t.Start();
@@ -86,6 +93,7 @@ namespace BveRefViewer
         private static int Dump(string input, string output, bool textures)
         {
             var root = new RefScanner { CheckTextures = textures }.ScanRoot(input);
+            var dc = DcPackAnalysis.Run(root); // 気動車車両パックの照合(車両に警告を付けるので、ツリーを書き出す前に)
             var sb = new StringBuilder();
             void Write(RefNode n, int depth)
             {
@@ -101,7 +109,29 @@ namespace BveRefViewer
             }
             Write(root, 0);
             sb.AppendLine();
-            sb.Append(DataSummary.Build(root, DataSummary.LoadLibraryDefs()).Report());
+            sb.Append(DataSummary.Build(root, DataSummary.LoadLibraryDefs(), dc).Report());
+            File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
+            return 0;
+        }
+
+        private static int DcRepair(string input, string output, bool apply)
+        {
+            var root = new RefScanner().ScanRoot(input);
+            var dc = DcPackAnalysis.Run(root);
+            var plan = DcRepairPlan.Build(dc);
+            var sb = new StringBuilder();
+            sb.AppendLine("⚠ この機能の利用は改造にあたります。取り扱いに注意してください。");
+            sb.AppendLine(DcRepairPlan.Notice);
+            sb.AppendLine();
+            if (dc.Count == 0) sb.AppendLine("気動車車両パックを使う車両がありません。");
+            else if (dc.All(v => v.LatestOk)) sb.AppendLine("すべての車両が最新版で読み込める見込みです。直す必要はありません。");
+            else sb.Append(plan.Describe());
+            if (apply && plan.HasWork)
+            {
+                sb.AppendLine();
+                sb.AppendLine("■ 修復の結果");
+                foreach (var l in plan.Apply()) sb.AppendLine("  " + l);
+            }
             File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
             return 0;
         }
