@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Drawing;
 using System.Windows.Forms;
 
@@ -56,6 +57,9 @@ namespace BveRefViewer
             txtPlan.Text = plan.Describe();
             txtPlan.Select(0, 0);
 
+            // 古いブレーキ DLL の設定を移すときは、移す先の方式を選べるようにする(既定は推定したもの)
+            var convPanel = BuildConversionPanel();
+
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
             bottom.Controls.AddRange(new Control[] { chkAgree, btnApply, btnClose });
             if (!plan.HasWork)
@@ -67,8 +71,54 @@ namespace BveRefViewer
             btnApply.Click += (s, e) => Apply();
 
             Controls.Add(txtPlan);
+            if (convPanel != null) Controls.Add(convPanel);
             Controls.Add(noticePanel);
             Controls.Add(bottom);
+        }
+
+        /// <summary>移す先の方式を選ぶ欄(移行が無ければnull)。選び直すと、書き換えの内容を作り直して表示する。</summary>
+        private Control BuildConversionPanel()
+        {
+            if (plan.Conversions.Count == 0) return null;
+            var panel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top, AutoSize = true, ColumnCount = 3, Padding = new Padding(6, 6, 6, 2),
+                BackColor = Color.FromArgb(240, 244, 250),
+            };
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            var head = new Label
+            {
+                Text = "古いブレーキ DLL の設定の移す先(SystemType)。推定が違うときは選び直してください:",
+                AutoSize = true, Margin = new Padding(3, 3, 3, 6), Font = new Font(Font, FontStyle.Bold),
+            };
+            panel.Controls.Add(head, 0, 0);
+            panel.SetColumnSpan(head, 3);
+            int row = 1;
+            foreach (var c in plan.Conversions)
+            {
+                var conv = c;
+                var label = new Label { Text = conv.Title + " →", AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(3, 6, 3, 3) };
+                var combo = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = 90, Margin = new Padding(3) };
+                combo.Items.AddRange(conv.Choices.Cast<object>().ToArray());
+                combo.SelectedItem = conv.Target;
+                var evidence = new Label { Text = "推定: " + conv.Inferred + "(" + conv.Evidence + ")", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
+                combo.SelectedIndexChanged += (s, e) =>
+                {
+                    if (Applied || !(combo.SelectedItem is string t)) return;
+                    conv.Target = t;
+                    plan.Rebuild();
+                    txtPlan.Text = plan.Describe();
+                    txtPlan.Select(0, 0);
+                    btnApply.Enabled = chkAgree.Checked && plan.HasWork;
+                };
+                panel.Controls.Add(label, 0, row);
+                panel.Controls.Add(combo, 1, row);
+                panel.Controls.Add(evidence, 2, row);
+                row++;
+            }
+            return panel;
         }
 
         private void Apply()

@@ -21,10 +21,15 @@ namespace BveRefViewer
             if (args.Length >= 3 && args[0] == "--dump")
                 return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0);
 
-            // 「--dcrepair 入力 出力.txt [--apply]」: 気動車車両パック最新版への応急修復の計画を書き出す。
+            // 「--dcrepair 入力 出力.txt [--target 方式] [--apply]」: 気動車車両パック最新版への応急修復の計画を書き出す。
+            // --target を付けると、古いブレーキ DLL の設定を移す先の方式をそれにする(画面で選び直すのと同じ)。
             // --apply を付けると書き換えも行う(確認用。注意書きは出力の先頭に必ず書く)
             if (args.Length >= 3 && args[0] == "--dcrepair")
-                return DcRepair(args[1], args[2], Array.IndexOf(args, "--apply") >= 0);
+            {
+                int ti = Array.IndexOf(args, "--target");
+                return DcRepair(args[1], args[2], Array.IndexOf(args, "--apply") >= 0,
+                                ti >= 0 && ti + 1 < args.Length ? args[ti + 1].ToUpperInvariant() : null);
+            }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -114,11 +119,16 @@ namespace BveRefViewer
             return 0;
         }
 
-        private static int DcRepair(string input, string output, bool apply)
+        private static int DcRepair(string input, string output, bool apply, string target)
         {
             var root = new RefScanner().ScanRoot(input);
             var dc = DcPackAnalysis.Run(root);
             var plan = DcRepairPlan.Build(dc);
+            if (target != null && plan.Conversions.Count > 0)
+            {
+                foreach (var c in plan.Conversions) c.Target = target;
+                plan.Rebuild();
+            }
             var sb = new StringBuilder();
             sb.AppendLine("⚠ この機能の利用は改造にあたります。取り扱いに注意してください。");
             sb.AppendLine(DcRepairPlan.Notice);

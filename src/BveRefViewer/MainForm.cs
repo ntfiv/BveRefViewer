@@ -547,10 +547,10 @@ namespace BveRefViewer
                     t.Tick += (s2, e2) =>
                     {
                         t.Stop();
-                        var r = f.RectangleToScreen(f.ClientRectangle);
-                        using (var bmp = new Bitmap(r.Width, r.Height))
+                        // 画面から写すと手前にある別のウインドウが写り込むので、部品から直接描く
+                        using (var bmp = new Bitmap(f.Width, f.Height))
                         {
-                            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                            f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
                             bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
                         }
                         f.Close();

@@ -5,6 +5,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace BveRefViewer
 {
@@ -32,6 +33,8 @@ namespace BveRefViewer
             public readonly HashSet<string> Systems = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public readonly HashSet<string> Formations = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             public readonly Dictionary<string, string[]> Required = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>弁の設定(BrksSettings…)のどれかで必須の項目。どの方式がどの弁を使うかは分からない。</summary>
+            public readonly HashSet<string> ValveRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         public readonly List<Commit> Commits = new List<Commit>();
@@ -109,6 +112,7 @@ namespace BveRefViewer
                     case 'S':
                     case 'B':
                     case 'Q':
+                    case 'Z':
                         if (cur == null || p[1] != curRange)
                         {
                             cur = new BrakeDll { At = ParseRanges(p[1], n) };
@@ -117,7 +121,8 @@ namespace BveRefViewer
                         }
                         if (l[0] == 'S') foreach (var x in Split(p[2])) cur.Systems.Add(x);
                         else if (l[0] == 'B') foreach (var x in Split(p.Length > 2 ? p[2] : "")) cur.Formations.Add(x);
-                        else cur.Required[p[2]] = Split(p[3]);
+                        else if (l[0] == 'Q') cur.Required[p[2]] = Split(p[3]);
+                        else foreach (var x in Split(p[3])) cur.ValveRequired.Add(x);
                         break;
                     case 'D':
                         d.OldBrakeDlls[p[1]] = ParseRanges(p[2], n);
@@ -241,6 +246,14 @@ namespace BveRefViewer
         public string File;
         /// <summary>DLL のファイル名(小文字。例: c26.dll)。</summary>
         public string Dll;
+        /// <summary>ファイルに書かれているセクション名(例: C26.dll)。</summary>
+        public string Section;
+        /// <summary>書かれている項目と値。</summary>
+        public Dictionary<string, string> Values;
+        /// <summary>見出しの行と、セクションの最後の項目の行(1始まり)。</summary>
+        public int HeaderLine, LastKeyLine;
+        /// <summary>同じファイルに [AutomaticBrakeSystem.dll] が既にあるか(あれば移行しない)。</summary>
+        public bool HasNewSection;
         /// <summary>版ごとの「その版の DLL が知らない項目名」(DLL の無い版は null)。</summary>
         public List<string>[] Unknown;
         /// <summary>知らない項目名がいちばん少ない版での数(= この設定が書かれた版での数とみなす)。</summary>
@@ -528,7 +541,16 @@ namespace BveRefViewer
             {
                 if (!data.OldBrakeDlls.TryGetValue(sec.Key, out var dllAt) || sec.Value.Count == 0) continue;
                 data.OldBrakeWords.TryGetValue(sec.Key, out var words);
-                var ob = new DcOldBrakeConfig { File = file, Dll = sec.Key.ToLowerInvariant(), Unknown = new List<string>[data.Commits.Count] };
+                ini.SectionLines.TryGetValue(sec.Key, out int headerLine);
+                var ob = new DcOldBrakeConfig
+                {
+                    File = file, Dll = sec.Key.ToLowerInvariant(), Section = sec.Key, Values = sec.Value,
+                    HeaderLine = headerLine,
+                    LastKeyLine = ini.KeyLines.Where(kv => kv.Key.StartsWith(sec.Key + "\n", StringComparison.OrdinalIgnoreCase))
+                                             .Select(kv => kv.Value).DefaultIfEmpty(headerLine).Max(),
+                    HasNewSection = ini.Sections.ContainsKey("AutomaticBrakeSystem.dll"),
+                    Unknown = new List<string>[data.Commits.Count],
+                };
                 int min = int.MaxValue;
                 for (int c = 0; c < data.Commits.Count; c++)
                 {
@@ -633,14 +655,41 @@ namespace BveRefViewer
     internal sealed class DcRepairEdit
     {
         public string File;
-        /// <summary>対象の行(1始まり)。Insert のときはこの行の後ろに足す。</summary>
+        /// <summary>対象の行(1始まり)。Insert はこの行の後ろに足す。</summary>
         public int Line;
-        /// <summary>行の中で置き換える文字列(null なら行を足す)。</summary>
+        /// <summary>行の中で置き換える文字列(null なら置き換えない)。正規表現として扱う。</summary>
         public string Find, Replace;
-        /// <summary>足す行。</summary>
+        /// <summary>この行の後ろに足す行(null なら足さない)。</summary>
         public List<string> Insert;
         /// <summary>画面に出す説明。</summary>
         public string Description;
+
+        /// <summary>置き換えた後の行(置き換えられなければnull)。</summary>
+        public string ReplaceIn(string line)
+        {
+            var re = new Regex(Find, RegexOptions.IgnoreCase);
+            return re.IsMatch(line) ? re.Replace(line, Replace.Replace("$", "$$"), 1) : null;
+        }
+    }
+
+    /// <summary>
+    /// 方式ごとの古いブレーキ DLL([C26.dll] など)の設定を、[AutomaticBrakeSystem.dll] の SystemType に移す計画。
+    /// 移す先の方式は、古い設定の音のフォルダ名などから推定し、画面で選び直せる。
+    /// </summary>
+    internal sealed class DcConversion
+    {
+        public DcPackVehicle Vehicle;
+        public DcOldBrakeConfig Old;
+        /// <summary>推定した移す先の方式(例: DE)と、その根拠。</summary>
+        public string Inferred, Evidence;
+        /// <summary>選ばれている移す先の方式。</summary>
+        public string Target;
+        /// <summary>選べる方式(最新版が知っているもの)。</summary>
+        public List<string> Choices = new List<string>();
+        /// <summary>車両の性能ファイル(PistonArea・ShoeFriction の値を取る)。</summary>
+        public IniFile Params;
+
+        public string Title => $"{Path.GetFileName(Vehicle.Vehicle.FullPath)} の [{Old.Section}]({Path.GetFileName(Old.File)})";
     }
 
     /// <summary>修復の計画: 自動で直せるものと、手で直す必要があるもの。</summary>
@@ -649,7 +698,12 @@ namespace BveRefViewer
         public readonly List<DcRepairEdit> Edits = new List<DcRepairEdit>();
         public readonly List<string> Manual = new List<string>();
         public readonly List<string> Cautions = new List<string>();
+        public readonly List<DcConversion> Conversions = new List<DcConversion>();
         public bool HasWork => Edits.Count > 0;
+
+        // 移行以外の書き換え・案内(移す先の方式を選び直したときは、移行の分だけ作り直す)
+        private readonly List<DcRepairEdit> baseEdits = new List<DcRepairEdit>();
+        private readonly List<string> baseManual = new List<string>();
 
         /// <summary>修復について必ず表示する注意(画面・コマンドライン出力の両方で使う)。</summary>
         public const string Notice =
@@ -659,6 +713,20 @@ namespace BveRefViewer
             "・修復は動くようにするための応急的なものです。元の作者が意図したとおりに動くとは限りません。\r\n" +
             "・書き換える前のファイルは、同じフォルダに「元の名前.bak_日時」として残します。";
 
+        /// <summary>古いブレーキ DLL → 移す先の方式(この DLL が担っていた方式)。C3・C36・C55・C16 は編成の書き方に変わったので移さない。</summary>
+        private static readonly Dictionary<string, string> OldDllSystem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["c26.dll"] = "C26", ["cle.dll"] = "C26", ["da.dll"] = "DA", ["dae.dll"] = "DAE", ["de.dll"] = "DE", ["c2j.dll"] = "C2J",
+        };
+
+        /// <summary>パックの中の古いブレーキ DLL のパス(Plugin/AirBrake/CLE/C26.dll など)なら、その DLL 名(小文字)。</summary>
+        private static string OldBrakeDllOf(string rel)
+        {
+            var m = Regex.Match(rel, @"^plugin(64)?/airbrake/[^/]+/(?<dll>[^/]+\.dll)$", RegexOptions.IgnoreCase);
+            return m.Success && !m.Groups["dll"].Value.Equals("automaticbrakesystem.dll", StringComparison.OrdinalIgnoreCase)
+                ? m.Groups["dll"].Value.ToLowerInvariant() : null;
+        }
+
         public static DcRepairPlan Build(List<DcPackVehicle> vehicles)
         {
             var plan = new DcRepairPlan();
@@ -666,15 +734,41 @@ namespace BveRefViewer
             if (data == null) return plan;
             var doneKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var doneRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var doneConv = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var latestBrake = data.BrakeAt(data.Latest.Index);
 
             foreach (var v in vehicles.Where(x => !x.LatestOk))
             {
                 string name = Path.GetFileName(v.Vehicle.FullPath);
                 var latest = v.LatestCheck;
+                var brakeParams = v.Vehicle.Children.FirstOrDefault(c => c.Kind == FileKind.Parameters && c.Exists);
+                var pIni = brakeParams != null ? IniFile.Load(brakeParams.FullPath) : null;
 
-                // 1. 無くなったファイル: 名前が変わっただけなら書き換える。それ以外は案内だけ
+                // 0. 方式ごとの古いブレーキ DLL の設定は、[AutomaticBrakeSystem.dll] に移す
+                var converting = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var ob in v.OldBrakes)
+                {
+                    if (data.OldBrakeDlls.TryGetValue(ob.Dll, out var at) && at[data.Latest.Index]) continue; // 最新版にもある
+                    if (!OldDllSystem.TryGetValue(ob.Dll, out var system)) continue; // 編成の書き方に変わったもの(案内だけ)
+                    if (ob.HasNewSection)
+                    {
+                        plan.baseManual.Add($"{name}: {Path.GetFileName(ob.File)} には [{ob.Section}] と [AutomaticBrakeSystem.dll] の両方があるため、自動では移しません");
+                        continue;
+                    }
+                    converting.Add(ob.Dll);
+                    if (!doneConv.Add(ob.File + "\n" + ob.Section)) continue;
+                    var conv = new DcConversion { Vehicle = v, Old = ob, Params = pIni };
+                    (conv.Inferred, conv.Evidence) = InferSystem(ob, system);
+                    conv.Target = conv.Inferred;
+                    conv.Choices.AddRange(latestBrake.Systems.Select(s => s.ToUpperInvariant()).OrderBy(s => s));
+                    plan.Conversions.Add(conv);
+                }
+
+                // 1. 無くなったファイル: 名前が変わっただけなら書き換える。移す古いブレーキ DLL は移行で書き換える。それ以外は案内だけ
                 foreach (var rel in latest.Missing)
                 {
+                    var oldDll = OldBrakeDllOf(rel);
+                    if (oldDll != null && converting.Contains(oldDll)) continue;
                     var rename = data.Renames.FirstOrDefault(x => rel.StartsWith(x.from, StringComparison.OrdinalIgnoreCase));
                     string newRel = rename.from != null ? rename.to.TrimEnd('/') + "/" + rel.Substring(rename.from.Length) : null;
                     if (newRel != null && data.Exists(newRel.TrimEnd('/'), data.Latest.Index))
@@ -684,22 +778,19 @@ namespace BveRefViewer
                         foreach (var r in v.Refs.Where(x => x.Rel.Equals(rel, StringComparison.OrdinalIgnoreCase) && x.SourceLine > 0))
                         {
                             if (!doneRefs.Add(r.SourceFile + "\n" + r.SourceLine)) continue;
-                            plan.Edits.Add(new DcRepairEdit
+                            plan.baseEdits.Add(new DcRepairEdit
                             {
-                                File = r.SourceFile, Line = r.SourceLine, Find = oldName, Replace = newName,
+                                File = r.SourceFile, Line = r.SourceLine, Find = Regex.Escape(oldName), Replace = newName,
                                 Description = $"{oldName} → {newName}({rename.note})",
                             });
                         }
                         continue;
                     }
                     var move = data.Moves.FirstOrDefault(x => rel.StartsWith(x.from, StringComparison.OrdinalIgnoreCase));
-                    plan.Manual.Add($"{name}: {rel} は最新版にありません" + (move.from != null ? "。" + move.note : "。手で書き換える必要があります"));
+                    plan.baseManual.Add($"{name}: {rel} は最新版にありません" + (move.from != null ? "。" + move.note : "。手で書き換える必要があります"));
                 }
 
                 // 2. 足りない設定: PistonArea・ShoeFriction は車両の性能ファイルの [Brake] と同じ値を足す
-                var brakeParams = v.Vehicle.Children.FirstOrDefault(c => c.Kind == FileKind.Parameters && c.Exists);
-                var pIni = brakeParams != null ? IniFile.Load(brakeParams.FullPath) : null;
-                var latestBrake = data.BrakeAt(data.Latest.Index);
                 foreach (var b in v.Brakes.Where(x => x.Kind == "SystemType"))
                 {
                     if (!latestBrake.Systems.Contains(b.Value))
@@ -707,7 +798,7 @@ namespace BveRefViewer
                         var hint = b.Value.Equals("C3", StringComparison.OrdinalIgnoreCase)
                             ? "SystemType = C3 は 2024-09-30 に廃止。CombinedFormationType = jr_dc80 に書き換える必要があります"
                             : $"SystemType = {b.Value} を最新版は知りません";
-                        plan.Manual.Add($"{name}: {Path.GetFileName(b.File)} の {hint}");
+                        plan.baseManual.Add($"{name}: {Path.GetFileName(b.File)} の {hint}");
                         continue;
                     }
                     if (!latestBrake.Required.TryGetValue(b.Value, out var req)) continue;
@@ -719,10 +810,10 @@ namespace BveRefViewer
                     var lines = new List<string>();
                     foreach (var k in lacks)
                     {
-                        string val = (k == "PistonArea" || k == "ShoeFriction") ? pIni?.Value("Brake", k) : null;
+                        string val = (k == "PistonArea" || k == "ShoeFriction") ? Clean(pIni?.Value("Brake", k)) : null;
                         if (val == null)
                         {
-                            plan.Manual.Add($"{name}: {Path.GetFileName(b.File)} の [AutomaticBrakeSystem.dll] に {k} が必要です"
+                            plan.baseManual.Add($"{name}: {Path.GetFileName(b.File)} の [AutomaticBrakeSystem.dll] に {k} が必要です"
                                 + (k == "PistonArea" || k == "ShoeFriction" ? "(車両の性能ファイルの [Brake] にも無いため、値が決まりません)" : "(値は車両に合わせて決める必要があります)"));
                             continue;
                         }
@@ -730,24 +821,203 @@ namespace BveRefViewer
                     }
                     if (lines.Count == 0 || insertAfter == 0) continue;
                     lines.Insert(0, $"; 気動車車両パック最新版に合わせて BveRefViewer の応急修復で追加({DateTime.Now:yyyy-MM-dd})。値は性能ファイル {Path.GetFileName(brakeParams.FullPath)} の [Brake] と同じ");
-                    plan.Edits.Add(new DcRepairEdit
+                    plan.baseEdits.Add(new DcRepairEdit
                     {
                         File = b.File, Line = insertAfter, Insert = lines,
                         Description = $"[AutomaticBrakeSystem.dll] に {string.Join("・", lacks.Where(k => lines.Any(l => l.StartsWith(k + " "))))} を追加(性能ファイルの [Brake] と同じ値)",
                     });
                 }
                 foreach (var b in v.Brakes.Where(x => x.Kind == "CombinedFormationType" && !latestBrake.Formations.Contains(x.Value)))
-                    plan.Manual.Add($"{name}: CombinedFormationType = {b.Value} を最新版は知りません");
+                    plan.baseManual.Add($"{name}: CombinedFormationType = {b.Value} を最新版は知りません");
                 foreach (var l in latest.Lacks.Where(x => x.EndsWith("をこの版は知らない")))
-                    if (!plan.Manual.Any(m => m.Contains(l.Replace(" をこの版は知らない", "")))) plan.Manual.Add($"{name}: {l.Replace("この版", "最新版")}");
+                    if (!plan.baseManual.Any(m => m.Contains(l.Replace(" をこの版は知らない", "")))) plan.baseManual.Add($"{name}: {l.Replace("この版", "最新版")}");
+                // 古いブレーキ DLL の項目名が合わない、は移行で直る。移さないもの(C3 など)は案内する
+                foreach (var ob in v.OldBrakes.Where(o => !converting.Contains(o.Dll) && !OldDllSystem.ContainsKey(o.Dll)))
+                    plan.baseManual.Add($"{name}: [{ob.Section}] は最新版にない方式です。編成の書き方(CombinedFormationType)に書き換える必要があります");
             }
 
             // 今入っているパックが最新版でなければ、修復後は最新版のパックが必要になる
             foreach (var p in vehicles.SelectMany(v => v.Packs).Distinct())
                 if (p.Found && !p.IsLatest(data))
                     plan.Cautions.Add($"今入っているパック {p.Dir} は最新版ではありません({p.Describe(data)})。修復後は、最新版 {data.Latest.Label} のパックに入れ替える必要があります。");
-            plan.Manual.Sort(StringComparer.Ordinal);
+            if (plan.Conversions.Count > 0)
+            {
+                plan.Cautions.Add("古いブレーキ DLL の設定を移すときは、古い書き方の項目も残します(最新版は知らない項目を読み飛ばします)。" +
+                                  "同じ名前の項目でも、版によって意味が変わっている場合があります。");
+                plan.Cautions.Add("パック同梱の車両は BveHooker(Plugin\\BveHooker\\BveHooker.dll)も読み込んでいます。ブレーキの効き方が合わないときは、" +
+                                  "Instructions.yml に足すことも検討してください(自動では足しません)。");
+            }
+            plan.Rebuild();
             return plan;
+        }
+
+        /// <summary>
+        /// 古い設定が担っていた方式を推定する。C26.dll(CLE.dll)は、音のフォルダ名(PluginData\De1a など)から、
+        /// 別の方式の代わりに使っていると分かれば、その方式にする。
+        /// </summary>
+        private static (string system, string evidence) InferSystem(DcOldBrakeConfig ob, string dllSystem)
+        {
+            if (dllSystem != "C26") return (dllSystem, $"{ob.Section} の設定なので {dllSystem}");
+            ob.Values.TryGetValue("SoundFilesRootPath", out var sound);
+            string folder = (sound ?? "").Trim().Trim('"').TrimEnd('\\', '/').Split('\\', '/').LastOrDefault() ?? "";
+            string f = folder.ToLowerInvariant();
+            string sys = Regex.IsMatch(f, @"^der\d*$") ? "DER"
+                       : Regex.IsMatch(f, @"^de\d*[a-z]?$") ? "DE"
+                       : Regex.IsMatch(f, @"^dae\d*$") ? "DAE"
+                       : Regex.IsMatch(f, @"^da\d*$") ? "DA"
+                       : Regex.IsMatch(f, @"^(c2j|dare)\d*$") ? "C2J"
+                       : null;
+            if (sys != null)
+                return (sys, $"音のフォルダ「{folder}」から、{sys} の代わりに C26 を使っていると推定");
+            return ("C26", folder.Length > 0
+                ? $"音のフォルダ「{folder}」からは方式が分からないので、C26 のまま"
+                : "手がかりが無いので、C26 のまま");
+        }
+
+        /// <summary>移す先の方式を変えたあとなどに、書き換えの一覧を作り直す。</summary>
+        public void Rebuild()
+        {
+            Edits.Clear();
+            Manual.Clear();
+            Edits.AddRange(baseEdits);
+            Manual.AddRange(baseManual);
+            var data = DcPackData.Instance;
+            var latestBrake = data.BrakeAt(data.Latest.Index);
+            var doneRefs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in Conversions)
+            {
+                var ob = c.Old;
+                if (ob.HeaderLine <= 0) { Manual.Add($"{c.Title}: 見出しの行が分からないため移せません"); continue; }
+
+                // 先に、最新版で必須の項目のうち足りないものの値を決める。PistonArea・ShoeFriction は性能ファイルの [Brake]、
+                // ほかはパック同梱の同じ方式の設定(PluginSettings)の値を使う。1つでも決まらなければ、中途半端に書き換えないよう移さない
+                var template = FindTemplate(c.Vehicle, c.Target);
+                var need = new List<string>();
+                bool knownReq = latestBrake.Required.TryGetValue(c.Target, out var req);
+                if (knownReq) need.AddRange(req);
+                if (template != null)
+                {
+                    // 弁の必須の項目は、パック同梱の同じ方式の設定に書かれているものだけ(どの方式がどの弁を使うかは分からないため)。
+                    // DA のように方式の必須の項目が DLL から分からない方式は、ほかの方式で必須の項目のうち、同梱の設定に書かれているものも足す
+                    var anyRequired = new HashSet<string>(latestBrake.Required.Values.SelectMany(x => x), StringComparer.OrdinalIgnoreCase);
+                    need.AddRange(template.Sections["AutomaticBrakeSystem.dll"].Keys.Where(k =>
+                        latestBrake.ValveRequired.Contains(k) || (!knownReq && anyRequired.Contains(k))));
+                }
+                var lines = new List<string>();
+                var fromParams = new List<string>();
+                var fromTemplate = new List<string>();
+                var unresolved = new List<string>();
+                foreach (var k in need.Distinct(StringComparer.OrdinalIgnoreCase))
+                {
+                    if (ob.Values.ContainsKey(k)) continue;
+                    string val = null;
+                    if (k == "PistonArea" || k == "ShoeFriction")
+                    {
+                        val = Clean(c.Params?.Value("Brake", k));
+                        if (val != null) fromParams.Add(k);
+                    }
+                    if (val == null && template != null)
+                    {
+                        val = Clean(template.Value("AutomaticBrakeSystem.dll", k));
+                        if (val != null) fromTemplate.Add(k);
+                    }
+                    if (val == null) unresolved.Add(k);
+                    else lines.Add($"{k} = {val}");
+                }
+                if (unresolved.Count > 0)
+                {
+                    Manual.Add($"{c.Title}: SystemType = {c.Target} に移すのに必要な {string.Join("・", unresolved)} の値が決まらないため、自動では移しません"
+                        + (template == null ? "(パックが見つからないか、パックの PluginSettings に同じ方式の設定が無いため、値を借りられません)" : "")
+                        + "。古い書き方の項目名は新しい版と違うことがあるので、パック同梱の同じ方式の設定と見比べて書き直してください");
+                    continue;
+                }
+                if (template == null)
+                    Manual.Add($"{c.Title}: 入っているパックに SystemType = {c.Target} の設定(PluginSettings)が無いため、弁の項目は確かめていません");
+
+                // (1) Instructions.yml などの DLL の指定: Plugin\AirBrake\CLE\C26.dll → Plugin\AirBrake\AutomaticBrakeSystem.dll
+                foreach (var r in c.Vehicle.Refs.Where(x => x.SourceLine > 0 && OldBrakeDllOf(x.Rel) == ob.Dll))
+                {
+                    if (!doneRefs.Add(r.SourceFile + "\n" + r.SourceLine)) continue;
+                    string folder = r.Rel.Split('/')[2];
+                    Edits.Add(new DcRepairEdit
+                    {
+                        File = r.SourceFile, Line = r.SourceLine,
+                        Find = Regex.Escape(folder) + @"[\\/¥]+" + Regex.Escape(Path.GetFileName(r.Rel)), Replace = "AutomaticBrakeSystem.dll",
+                        Description = $"{folder}\\{Path.GetFileName(r.Rel)} → AutomaticBrakeSystem.dll(方式ごとの DLL は廃止されたため)",
+                    });
+                }
+
+                // (2) 見出しを [AutomaticBrakeSystem.dll] にして、方式を書く
+                Edits.Add(new DcRepairEdit
+                {
+                    File = ob.File, Line = ob.HeaderLine,
+                    Find = @"\[\s*" + Regex.Escape(ob.Section) + @"\s*\]", Replace = "[AutomaticBrakeSystem.dll]",
+                    Insert = new List<string>
+                    {
+                        $"; BveRefViewer の応急修復で [{ob.Section}] から移した({DateTime.Now:yyyy-MM-dd})。"
+                            + (c.Target == c.Inferred ? c.Evidence : $"方式は {c.Target} を選んだ(推定は {c.Inferred}: {c.Evidence})"),
+                        $"SystemType = {c.Target}",
+                    },
+                    Description = $"[{ob.Section}] → [AutomaticBrakeSystem.dll]、SystemType = {c.Target}",
+                });
+
+                // (3) 足りない項目を、セクションの最後の項目の後ろに足す
+                if (lines.Count > 0)
+                {
+                    var src = new List<string>();
+                    if (fromParams.Count > 0) src.Add($"{string.Join("・", fromParams)} は性能ファイル {Path.GetFileName(c.Params.Path)} の [Brake]");
+                    if (fromTemplate.Count > 0) src.Add($"{string.Join("・", fromTemplate)} はパック同梱の {RelativeToPack(template.Path)}(SystemType = {c.Target})");
+                    lines.Insert(0, $"; SystemType = {c.Target} に必要な項目(BveRefViewer の応急修復で追加)。値は " + string.Join("、", src) + " と同じ");
+                    Edits.Add(new DcRepairEdit
+                    {
+                        File = ob.File, Line = ob.LastKeyLine, Insert = lines,
+                        Description = $"SystemType = {c.Target} に必要な {string.Join("・", fromParams.Concat(fromTemplate))} を追加",
+                    });
+                }
+            }
+            Manual.Sort(StringComparer.Ordinal);
+        }
+
+        /// <summary>入っているパックの PluginSettings から、その方式の設定(例: DA → Dc20.txt)を探す。直下のものを優先する。</summary>
+        private static IniFile FindTemplate(DcPackVehicle v, string system)
+        {
+            foreach (var p in v.Packs.Where(x => x.Found))
+            {
+                string dir = Path.Combine(p.Dir, "PluginSettings");
+                if (!Directory.Exists(dir)) continue;
+                IEnumerable<string> files;
+                try
+                {
+                    files = Directory.GetFiles(dir, "*.txt").OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                        .Concat(Directory.GetFiles(dir, "*.txt", SearchOption.AllDirectories)
+                                         .Where(f => !string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase))
+                                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                        .ToList();
+                }
+                catch (Exception) { continue; }
+                foreach (var f in files)
+                {
+                    var ini = IniFile.Load(f);
+                    if (ini?.Value("AutomaticBrakeSystem.dll", "SystemType") is string st && st.Equals(system, StringComparison.OrdinalIgnoreCase))
+                        return ini;
+                }
+            }
+            return null;
+        }
+
+        private static string RelativeToPack(string path)
+        {
+            return DcPackAnalysis.SplitPackPath(path, out _, out var rel) ? rel.Replace('/', '\\') : Path.GetFileName(path);
+        }
+
+        /// <summary>値の後ろのコメント(「; …」)と前後の空白を外す。空ならnull。</summary>
+        private static string Clean(string v)
+        {
+            if (v == null) return null;
+            int c = v.IndexOfAny(new[] { ';', '#' });
+            if (c >= 0) v = v.Substring(0, c);
+            v = v.Trim();
+            return v.Length == 0 ? null : v;
         }
 
         /// <summary>計画の説明(書き換える前と後の行を含む)。画面とコマンドラインの出力で使う。</summary>
@@ -755,6 +1025,16 @@ namespace BveRefViewer
         {
             var sb = new StringBuilder();
             var data = DcPackData.Instance;
+            if (Conversions.Count > 0)
+            {
+                sb.AppendLine($"■ 古いブレーキ DLL の設定の移行({Conversions.Count} 件)");
+                foreach (var c in Conversions)
+                {
+                    sb.AppendLine($"  {c.Title} → SystemType = {c.Target}" + (c.Target != c.Inferred ? $"(推定は {c.Inferred})" : ""));
+                    sb.AppendLine($"    推定の根拠: {c.Evidence}");
+                }
+                sb.AppendLine();
+            }
             sb.AppendLine($"■ 自動で直す項目({Edits.Count} 件)  目標: 最新版 {data?.Latest.Label}");
             if (Edits.Count == 0) sb.AppendLine("  ありません");
             foreach (var g in Edits.GroupBy(e => e.File, StringComparer.OrdinalIgnoreCase))
@@ -766,17 +1046,19 @@ namespace BveRefViewer
                 {
                     sb.AppendLine($"    {e.Line} 行目: {e.Description}");
                     string cur = lines != null && e.Line - 1 < lines.Length ? lines[e.Line - 1] : null;
-                    if (e.Insert != null)
+                    if (cur == null) continue;
+                    if (e.Find != null)
                     {
-                        if (cur != null) sb.AppendLine("        " + cur.Trim() + "   ← この行の後ろに足す");
-                        foreach (var l in e.Insert) sb.AppendLine("      + " + l);
-                    }
-                    else if (cur != null)
-                    {
-                        int pos = cur.IndexOf(e.Find, StringComparison.OrdinalIgnoreCase);
                         sb.AppendLine("      - " + cur.Trim());
-                        if (pos >= 0) sb.AppendLine("      + " + (cur.Substring(0, pos) + e.Replace + cur.Substring(pos + e.Find.Length)).Trim());
+                        string after = e.ReplaceIn(cur);
+                        sb.AppendLine(after != null ? "      + " + after.Trim() : "      (書き換える文字列が見つかりません)");
                     }
+                    else if (e.Insert != null)
+                    {
+                        sb.AppendLine("        " + cur.Trim() + "   ← この行の後ろに足す");
+                    }
+                    if (e.Insert != null)
+                        foreach (var l in e.Insert) sb.AppendLine("      + " + l);
                 }
             }
             sb.AppendLine();
@@ -812,16 +1094,14 @@ namespace BveRefViewer
                     {
                         int idx = e.Line - 1;
                         if (idx < 0 || idx >= lines.Count) { log.Add($"✗ {file} {e.Line} 行目: 行がありません"); continue; }
-                        if (e.Insert != null)
+                        // 同じ行で置き換えと追加がある場合は、置き換えてから後ろに足す
+                        if (e.Find != null)
                         {
-                            lines.InsertRange(idx + 1, e.Insert);
+                            string after = e.ReplaceIn(lines[idx]);
+                            if (after == null) { log.Add($"✗ {file} {e.Line} 行目: 書き換える文字列が見つかりません({e.Description})"); continue; }
+                            lines[idx] = after;
                         }
-                        else
-                        {
-                            int pos = lines[idx].IndexOf(e.Find, StringComparison.OrdinalIgnoreCase);
-                            if (pos < 0) { log.Add($"✗ {file} {e.Line} 行目: 「{e.Find}」が見つかりません"); continue; }
-                            lines[idx] = lines[idx].Substring(0, pos) + e.Replace + lines[idx].Substring(pos + e.Find.Length);
-                        }
+                        if (e.Insert != null) lines.InsertRange(idx + 1, e.Insert);
                         log.Add($"✓ {file} {e.Line} 行目: {e.Description}");
                     }
                     string backup = file + ".bak_" + stamp;

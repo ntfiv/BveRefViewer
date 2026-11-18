@@ -10,6 +10,8 @@
 //   S  範囲  名前,…                          AutomaticBrakeSystem.dll が知っている SystemType
 //   B  範囲  名前,…                          AutomaticBrakeSystem.dll が知っている CombinedFormationType
 //   Q  範囲  SystemType  項目,…              その SystemType で必須の項目(書かないと読み込みで止まる)
+//   Z  範囲  弁の設定クラス  項目,…          弁ごとの設定(BrksSettings…)で必須の項目。どの方式がどの弁を使うかは
+//                                            DLL から分からないので、応急修復ではパック同梱の同じ方式の設定に書かれているものだけを使う
 //   D  DLL名  範囲                           方式ごとの古いブレーキ DLL(C26.dll など)がある版
 //   W  DLL名  範囲  項目名                   その DLL が知っている設定の項目名(全部の版が知っている項目は省く)。
 //                                            古い DLL は必須の項目を読み出せないので、項目名の世代の違いで合う版を推定するのに使う
@@ -125,6 +127,8 @@ foreach (var g in absInfo.Select((a, i) => (a, i)).Where(x => x.a != null).Group
     sb.AppendLine($"B\t{r}\t{string.Join(",", info.Formations.OrderBy(x => x))}");
     foreach (var (system, keys) in info.Required.OrderBy(k => k.Key))
         sb.AppendLine($"Q\t{r}\t{system}\t{string.Join(",", keys)}");
+    foreach (var (cls, keys) in info.ValveRequired.OrderBy(k => k.Key))
+        sb.AppendLine($"Z\t{r}\t{cls}\t{string.Join(",", keys)}");
 }
 foreach (var (dll, (at, words)) in oldDlls.OrderBy(d => d.Key))
 {
@@ -205,6 +209,8 @@ class DllInfo
     public HashSet<string> Formations = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>SystemType(小文字) → 必須の項目。</summary>
     public Dictionary<string, List<string>> Required = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>弁の設定クラス(BrksSettings…) → 必須の項目。</summary>
+    public Dictionary<string, List<string>> ValveRequired = new(StringComparer.Ordinal);
 
     public static DllInfo Analyze(byte[] bytes)
     {
@@ -239,7 +245,8 @@ class DllInfo
         {
             var t = md.GetTypeDefinition(th);
             var name = md.GetString(t.Name);
-            if (!name.StartsWith("VclsSettings")) continue;
+            bool valve = name.StartsWith("BrksSettings");
+            if (!name.StartsWith("VclsSettings") && !valve) continue;
             var required = new List<string>();
             var seen = new HashSet<string>();
             for (var cur = t; ;)
@@ -254,6 +261,11 @@ class DllInfo
                 }
                 if (cur.BaseType.Kind != HandleKind.TypeDefinition) break;
                 cur = md.GetTypeDefinition((TypeDefinitionHandle)cur.BaseType);
+            }
+            if (valve)
+            {
+                if (required.Count > 0) info.ValveRequired[name] = required;
+                continue;
             }
             var system = name["VclsSettings".Length..].ToLowerInvariant();
             if (system.Length > 0 && required.Count > 0) info.Required[system] = required;
