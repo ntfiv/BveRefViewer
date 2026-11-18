@@ -21,12 +21,15 @@ namespace BveRefViewer
         public bool FirstLineIsHeader;
         /// <summary>BVE本体の形式("BveTs ～"のヘッダー)かどうか。</summary>
         public bool IsBveTs;
+        /// <summary>ヘッダーの文字コード指定が、ファイルの実際の文字コードと違うときの警告文。合っていればnull。</summary>
+        public string EncodingWarning;
     }
 
     /// <summary>
     /// BVEのテキストファイルの読み込み(文字コードの判定とヘッダーの解析)。
     /// 文字コードは、BOM → ヘッダー末尾の「:UTF-8」などの指定 → UTF-8として正しく読めるか →
-    /// それ以外はShift_JIS、の順で決める。
+    /// それ以外はShift_JIS、の順で決める。ヘッダーの指定(UTF-8・Shift_JIS)が中身と食い違うときは、
+    /// 中身の文字コードで読み、EncodingWarning に警告文を入れる。
     /// </summary>
     internal static class BveText
     {
@@ -95,17 +98,45 @@ namespace BveRefViewer
             // 2. ヘッダーの文字コード指定(1行目はASCIIのはずなのでLatin1で仮読みして調べる)
             string firstLineRaw = ReadFirstLineAscii(bytes, offset);
             var hm = HeaderRegex.Match(firstLineRaw);
-            if (enc == null && hm.Success && hm.Groups["enc"].Success)
+            Encoding declared = null;
+            string declaredName = null;
+            if (hm.Success && hm.Groups["enc"].Success)
             {
                 try
                 {
-                    enc = Encoding.GetEncoding(hm.Groups["enc"].Value);
-                    encName = hm.Groups["enc"].Value + " (ヘッダー指定)";
+                    declaredName = hm.Groups["enc"].Value;
+                    declared = Encoding.GetEncoding(declaredName);
                 }
                 catch (ArgumentException)
                 {
                     // 不明な文字コード名は無視して自動判定に回す
+                    declared = null;
                 }
+            }
+
+            // ヘッダーの指定と実際の文字コードが違うときは警告する(BVEでは文字化けし、日本語のファイル名も見つからなくなる)。
+            // 調べるのは UTF-8 と Shift_JIS だけ(BVEのデータで使われるのはほぼこの2つで、ほかは確実に見分けられないため)。
+            // BOM付きのファイルは BOM の文字コードで正しく読まれる(公式の内房線にも「BOM付きUTF-8でヘッダーは shift_jis」の
+            // ファイルがあり、BVEで正しく表示される)ので警告しない。指定の違いは文字コードの表示にだけ書く。
+            string warning = null;
+            if (enc != null && declared != null && declared.CodePage != enc.CodePage)
+                encName += $"。ヘッダーは {declaredName}";
+            if (enc == null && declared != null && (declared.CodePage == 65001 || declared.CodePage == 932))
+            {
+                int actual = GuessUtf8OrSjis(bytes, offset);
+                if (actual != 0 && actual != declared.CodePage)
+                {
+                    string actualName = actual == 65001 ? "UTF-8" : "Shift_JIS";
+                    warning = $"文字コードの指定が実際と違います(ヘッダーは {declaredName}、ファイルは {actualName})";
+                    // 中身は実際の文字コードで読む(プレビューやパスの解析で文字化けしないように)
+                    enc = Encoding.GetEncoding(actual);
+                    encName = actualName + $" (自動判定。ヘッダーは {declaredName})";
+                }
+            }
+            if (enc == null && declared != null)
+            {
+                enc = declared;
+                encName = declaredName + " (ヘッダー指定)";
             }
 
             string text;
@@ -132,6 +163,7 @@ namespace BveRefViewer
             {
                 Lines = text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'),
                 EncodingName = encName,
+                EncodingWarning = warning,
             };
             if (result.Lines.Length > 0 && result.Lines[0].Length > 0 && result.Lines[0][0] == '﻿')
                 result.Lines[0] = result.Lines[0].Substring(1);
@@ -178,6 +210,25 @@ namespace BveRefViewer
                 sb.Append(b < 0x80 ? (char)b : '?');
             }
             return sb.ToString();
+        }
+
+        private static readonly Encoding StrictSjis =
+            Encoding.GetEncoding(932, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
+
+        /// <summary>
+        /// 実際の文字コードを UTF-8(65001)か Shift_JIS(932)かで推定する。ASCII だけ(どちらでも同じ)や、
+        /// どちらとしても読めないときは 0(判定しない)。
+        /// </summary>
+        private static int GuessUtf8OrSjis(byte[] bytes, int offset)
+        {
+            bool ascii = true;
+            for (int i = offset; i < bytes.Length; i++) if (bytes[i] >= 0x80) { ascii = false; break; }
+            if (ascii) return 0;
+            try { StrictUtf8.GetString(bytes, offset, bytes.Length - offset); return 65001; }
+            catch (DecoderFallbackException) { }
+            try { StrictSjis.GetString(bytes, offset, bytes.Length - offset); return 932; }
+            catch (DecoderFallbackException) { }
+            return 0;
         }
 
         private static bool IsAscii(byte[] bytes)

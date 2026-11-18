@@ -420,6 +420,7 @@ namespace BveRefViewer
             node.EncodingName = text.EncodingName;
             node.HeaderType = text.HeaderType;
             node.HeaderVersion = text.HeaderVersion;
+            if (text.EncodingWarning != null) node.Warnings.Add(text.EncodingWarning);
 
             switch (node.Kind)
             {
