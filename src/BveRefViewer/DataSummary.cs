@@ -315,14 +315,11 @@ namespace BveRefViewer
                 sb.AppendLine($"    使える版    {data.Ranges(i => v.ByCommit[i].Ok)}");
                 foreach (var n in v.Notes) sb.AppendLine("    ⚠ " + n);
             }
-            sb.AppendLine("  ※ 車両が参照しているパックのファイルと、[AutomaticBrakeSystem.dll] に書いたブレーキの必須項目を、");
-            sb.AppendLine("     パックの全版と照合した推定。読み込みで止まらないかまでで、BVE での動き方(ブレーキの効きなど)は分からない。");
+            sb.AppendLine("  ※ 参照しているファイルとブレーキの設定から推定。走行中の動きは分からない。");
             if (DcVehicles.Any(v => !v.LatestOk))
             {
                 var plan = DcRepairPlan.Build(DcVehicles);
-                sb.AppendLine(plan.HasWork
-                    ? $"  最新版への応急修復: 自動で直せる項目 {plan.Edits.Count} 件、手で直す必要がある項目 {plan.Manual.Count} 件(「気動車パックの応急修復...」で確認)"
-                    : $"  最新版への応急修復: 自動で直せる項目はありません(手で直す必要がある項目 {plan.Manual.Count} 件)");
+                sb.AppendLine($"  応急修復: 自動 {plan.Edits.Count} 件、手で直す {plan.Manual.Count} 件(上のボタンで確認)");
             }
         }
 
@@ -338,7 +335,7 @@ namespace BveRefViewer
                 sb.AppendLine($"    BVE5 {v.Bve5.Mark}  {v.Bve5.Reason}" + (v.Bve5.Ok && v.NewFormat ? "(新しい形式のため BVE 5.8 が必要)" : ""));
                 sb.AppendLine($"    BVE6 {v.Bve6.Mark}  {v.Bve6.Reason}");
             }
-            sb.AppendLine("  ※ ATSプラグインのDLLのビット数から推定(BVE5 は x86、BVE6 は x64 のプラグインを使う)。");
+            sb.AppendLine("  ※ ATSプラグインのビット数から推定。");
             sb.AppendLine();
 
             sb.AppendLine("■ AtsEX");

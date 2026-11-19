@@ -47,10 +47,10 @@ namespace BveRefViewer
             };
             var notice = new Label
             {
-                Dock = DockStyle.Top, AutoSize = false, Height = 104, Padding = new Padding(8, 4, 8, 6),
+                Dock = DockStyle.Top, AutoSize = false, Height = 90, Padding = new Padding(8, 4, 8, 6),
                 Text = DcRepairPlan.Notice,
             };
-            var noticePanel = new Panel { Dock = DockStyle.Top, Height = 134, BackColor = Color.FromArgb(255, 238, 230) };
+            var noticePanel = new Panel { Dock = DockStyle.Top, Height = 118, BackColor = Color.FromArgb(255, 238, 230) };
             noticePanel.Controls.Add(notice);
             noticePanel.Controls.Add(noticeTitle);
 
@@ -65,7 +65,7 @@ namespace BveRefViewer
             if (!plan.HasWork)
             {
                 chkAgree.Enabled = false;
-                chkAgree.Text = "自動で直せる項目がありません(手で直す必要がある項目だけです)";
+                chkAgree.Text = "自動で直せる項目はありません";
             }
             chkAgree.CheckedChanged += (s, e) => btnApply.Enabled = chkAgree.Checked && plan.HasWork && !Applied;
             btnApply.Click += (s, e) => Apply();
@@ -90,7 +90,7 @@ namespace BveRefViewer
             panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             var head = new Label
             {
-                Text = "古いブレーキ DLL の設定の移す先(SystemType)。推定が違うときは選び直してください:",
+                Text = "古いブレーキ設定の移す先(SystemType)。違うときは選び直してください:",
                 AutoSize = true, Margin = new Padding(3, 3, 3, 6), Font = new Font(Font, FontStyle.Bold),
             };
             panel.Controls.Add(head, 0, 0);
@@ -187,8 +187,8 @@ namespace BveRefViewer
                 var log = plan.Apply();
                 Applied = true;
                 txtPlan.Text = "■ 修復の結果\r\n" + string.Join("\r\n", log) + "\r\n\r\n"
-                               + "閉じると、修復したファイルで読み込み直します。BVE で動きを確かめてください。\r\n"
-                               + "元に戻すときは、「元のファイル」を元の名前に戻してください。\r\n\r\n"
+                               + "閉じると読み込み直します。BVE で動きを確かめてください。\r\n"
+                               + "元に戻すときは「元のファイル」を元の名前に戻します。\r\n\r\n"
                                + DcRepairPlan.Notice;
                 btnApply.Enabled = false;
                 chkAgree.Enabled = false;

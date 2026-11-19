@@ -24,7 +24,7 @@ namespace BveRefViewer
         private readonly ToolStripButton btnTextures = new ToolStripButton("テクスチャも確認")
         {
             CheckOnClick = true,
-            ToolTipText = "路線のストラクチャー(.x)が使うテクスチャ画像まで確認します。大きな路線では初回の読み込みが遅くなります。使っていないマテリアルの画像も対象になります。",
+            ToolTipText = ".x のテクスチャ画像も確認します(大きな路線では遅くなります)。",
         };
 
         // ---- 左側 ----
@@ -53,7 +53,7 @@ namespace BveRefViewer
         // 気動車車両パック最新版への応急修復(最新版で読み込めない車両があるときだけ出す)
         private readonly Button btnDcRepair = new Button
         {
-            Text = "気動車車両パック最新版への応急修復...(改造にあたります。内容と注意を確認してから実行)",
+            Text = "気動車車両パック最新版への応急修復...(改造にあたります)",
             Dock = DockStyle.Top, Height = 30, Visible = false, BackColor = Color.FromArgb(255, 238, 230),
         };
         private List<DcPackVehicle> dcVehicles;
@@ -64,7 +64,7 @@ namespace BveRefViewer
         {
             Dock = DockStyle.Top, AutoSize = false, Height = 36, Padding = new Padding(4),
             ForeColor = SystemColors.GrayText,
-            Text = "車両ファイルのフォルダ内で、どこからも参照されていないファイル。\r\nプラグインが独自に読み込むファイルもここに出ることがあります。",
+            Text = "車両フォルダ内で、どこからも参照されていないファイル。\r\nプラグインが独自に読むファイルも出ることがあります。",
         };
 
         // ---- 右側(プレビュー) ----
