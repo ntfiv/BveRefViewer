@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    BveRefViewer のコア(画面を持たない部分)のテスト。
+    本体は .NET Framework 4.8 の WinForms アプリで、テストをそのまま参照すると Windows でしか動かないため、
+    コアのソースファイルをリンクしてテスト側(.NET 8)に取り込む形にしている。コピーではなく同じファイルなので、
+    本体のソースを直せばテスト対象もそのまま変わる。画面のファイル(MainForm / Program / DcRepairForm /
+    AudioPreview)はコアから参照されていないことを確認したうえで除いている。
+
+    実行: dotnet test   (Visual Studio のテスト エクスプローラーでもそのまま出る)
+  -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>BveRefViewer.Tests</RootNamespace>
+    <!-- CS0649: RefScanner.Token / Progress などは画面側(MainForm)から設定されるフィールドで、
+         テスト側には画面のコードを取り込まないため「代入されていない」という警告になる。本体側のビルドでは出ない -->
+    <NoWarn>$(NoWarn);CS0649</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\BveRefViewer\BveText.cs" Link="Core\BveText.cs" />
+    <Compile Include="..\..\src\BveRefViewer\RefNode.cs" Link="Core\RefNode.cs" />
+    <Compile Include="..\..\src\BveRefViewer\PeInfo.cs" Link="Core\PeInfo.cs" />
+    <Compile Include="..\..\src\BveRefViewer\IniFile.cs" Link="Core\IniFile.cs" />
+    <Compile Include="..\..\src\BveRefViewer\RefScanner.cs" Link="Core\RefScanner.cs" />
+    <Compile Include="..\..\src\BveRefViewer\DcTrainPack.cs" Link="Core\DcTrainPack.cs" />
+    <Compile Include="..\..\src\BveRefViewer\DataSummary.cs" Link="Core\DataSummary.cs" />
+    <!-- 気動車車両パックの版の情報。本体と同じ論理名で埋め込む(DcPackData がこの名前で読む) -->
+    <EmbeddedResource Include="..\..\src\BveRefViewer\DcTrainPack.dat" LogicalName="DcTrainPack.dat" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- .NET 8 で Shift_JIS(932)を使うために必要(本体の .NET Framework 4.8 には最初から入っている) -->
+    <PackageReference Include="System.Text.Encoding.CodePages" Version="8.0.0" />
+  </ItemGroup>
+
+</Project>

@@ -7,6 +7,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BveRefViewer", "src\BveRefViewer\BveRefViewer.csproj", "{DFE73CA9-E178-4FCA-A1EB-19BF0618ACF0}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{9AD1ECBC-0A04-4A37-9B86-3B7240F770FF}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "BveRefViewer.Tests", "tests\BveRefViewer.Tests\BveRefViewer.Tests.csproj", "{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -29,11 +33,24 @@ Global
 		{DFE73CA9-E178-4FCA-A1EB-19BF0618ACF0}.Release|x64.Build.0 = Release|Any CPU
 		{DFE73CA9-E178-4FCA-A1EB-19BF0618ACF0}.Release|x86.ActiveCfg = Release|Any CPU
 		{DFE73CA9-E178-4FCA-A1EB-19BF0618ACF0}.Release|x86.Build.0 = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|x64.Build.0 = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Debug|x86.Build.0 = Debug|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|Any CPU.Build.0 = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|x64.ActiveCfg = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|x64.Build.0 = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|x86.ActiveCfg = Release|Any CPU
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
 	EndGlobalSection
 	GlobalSection(NestedProjects) = preSolution
 		{DFE73CA9-E178-4FCA-A1EB-19BF0618ACF0} = {827E0CD3-B72D-47B6-A68D-7590B98EB39B}
+		{835AABA3-EF3A-40BB-B0B6-CEFAD59FF100} = {9AD1ECBC-0A04-4A37-9B86-3B7240F770FF}
 	EndGlobalSection
 EndGlobal
