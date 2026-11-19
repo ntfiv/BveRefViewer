@@ -47,9 +47,10 @@ namespace BveRefViewer
             AutoEllipsis = true, Cursor = Cursors.Hand, BackColor = Color.FromArgb(236, 242, 250),
             Text = "シナリオか車両ファイルを開くと、対応するBVE・AtsEX・外部ライブラリの要約がここに出ます。",
         };
-        private readonly TextBox txtSummary = new TextBox
+        // ファイルのパスに色を付けるので RichTextBox にする
+        private readonly RichTextBox txtSummary = new RichTextBox
         {
-            Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
+            Dock = DockStyle.Fill, ReadOnly = true, ScrollBars = RichTextBoxScrollBars.Both, WordWrap = false, DetectUrls = false,
             BackColor = SystemColors.Window, BorderStyle = BorderStyle.None,
         };
         private readonly ListView libList = NewListView();
@@ -71,11 +72,31 @@ namespace BveRefViewer
         };
 
         // ---- 右側(プレビュー) ----
-        private readonly TextBox txtInfo = new TextBox
+        private readonly RichTextBox txtInfo = new RichTextBox
         {
-            Dock = DockStyle.Top, Multiline = true, ReadOnly = true, Height = 128,
-            ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = SystemColors.Window,
+            Dock = DockStyle.Top, ReadOnly = true, Height = 128, DetectUrls = false,
+            ScrollBars = RichTextBoxScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = SystemColors.Window,
         };
+
+        /// <summary>ファイルのパスの色(赤は「見つからない」に使うので、それ以外)。</summary>
+        private static readonly Color PathColor = Color.FromArgb(0, 92, 175);
+
+        // 絶対パス(例: G:\BVE\…\a.txt。2つ以上の空白・閉じかっこ・行末まで)と、「\」を含む相対パス(例: Notch\Notch.txt)
+        private static readonly System.Text.RegularExpressions.Regex PathRegex = new System.Text.RegularExpressions.Regex(
+            @"[A-Za-z]:\\[^\n]*?(?=\s{2,}|\)|\r|$)|(?<![\w\\:.])(?:\.\.\\|[\w.\-]+\\)+[\w.\-]+",
+            System.Text.RegularExpressions.RegexOptions.Multiline | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>文中のファイルのパスに色を付ける(文字が変わるたびに呼ぶ)。</summary>
+        private static void ColorPaths(RichTextBox box)
+        {
+            int selStart = box.SelectionStart, selLength = box.SelectionLength;
+            foreach (System.Text.RegularExpressions.Match m in PathRegex.Matches(box.Text))
+            {
+                box.Select(m.Index, m.Length);
+                box.SelectionColor = PathColor;
+            }
+            box.Select(selStart, selLength);
+        }
         private readonly FlowLayoutPanel buttons = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(0, 2, 0, 2) };
         private readonly Button btnGoParent = new Button { Text = "参照元の行を表示", AutoSize = true };
         private readonly Button btnExplorer = new Button { Text = "フォルダを開く", AutoSize = true };
@@ -147,7 +168,13 @@ namespace BveRefViewer
             Controls.Add(toolStrip);
             Controls.Add(viewStrip);
             Controls.Add(status);
-            split.SplitterDistance = 620;
+            // 左右を半分ずつにする(ウインドウの大きさを変えても比率を保つ)
+            Load += (s, e) => split.SplitterDistance = split.Width / 2;
+            // 隠れたタブの RichTextBox は、表示されるまで色の指定が効かないので、先に作っておく
+            txtSummary.CreateControl();
+            _ = txtSummary.Handle;
+            txtSummary.TextChanged += (s, e) => ColorPaths(txtSummary);
+            txtInfo.TextChanged += (s, e) => ColorPaths(txtInfo);
 
             // ドラッグ&ドロップ: フォームだけでなく、ツリー・一覧・プレビューなど全部の部品の上で受け付ける
             // (子の部品はAllowDropを個別に有効にしないと、その上ではドロップできないことがある)

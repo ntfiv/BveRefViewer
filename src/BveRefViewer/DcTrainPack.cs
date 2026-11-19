@@ -309,10 +309,10 @@ namespace BveRefViewer
         public string Describe(DcPackData d)
         {
             if (!Found) return "見つからない";
-            if (Matching.Count == 1) return $"{d.Commits[Matching[0]].Label} と同じ" + (IsLatest(d) ? "(最新版)" : "");
-            if (Matching.Count > 1)
-                return $"{d.Commits[Matching[0]].Label}〜{d.Commits[Matching[Matching.Count - 1]].Label} と同じ"
-                       + (IsLatest(d) ? "(最新版)" : "");
+            // 例: 「最新版 b4be0d4(2025-01-30) or a82a7b2(2025-07-07)」(中身が同じ版の最初と最後)
+            if (Matching.Count > 0)
+                return (IsLatest(d) ? "最新版 " : "") + d.Commits[Matching[0]].Label
+                       + (Matching.Count > 1 ? " or " + d.Commits[Matching[Matching.Count - 1]].Label : "");
             if (HasBrakeDll && BrakeDllVersions.Count == 0)
                 return "どの版とも一致しない(ブレーキの DLL が同梱データに無いので、データより新しい版か、手を加えたパックの可能性)";
             return Nearest >= 0

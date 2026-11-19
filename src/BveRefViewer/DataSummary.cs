@@ -78,7 +78,7 @@ namespace BveRefViewer
                 return new Verdict(true, $"{label} に {arch} のプラグイン");
             }
 
-            var oldFormat = new Verdict(false, $"車両ファイルが古い形式({c.Version ?? "?"})。BVE6 は BVE5 以前のシナリオを読めない");
+            var oldFormat = new Verdict(false, $"車両ファイルが古い形式({c.Version ?? "?"})");
             if (ats32 == null && ats64 == null)
             {
                 c.Bve5 = new Verdict(true, "ATSプラグインなし");
@@ -300,7 +300,7 @@ namespace BveRefViewer
         {
             var data = DcPackData.Instance;
             sb.AppendLine("■ 気動車車両パック(BveDcTrainPack)");
-            sb.AppendLine($"  最新版: {data.Latest.Label}(同梱のデータは全 {data.Commits.Count} 版。それより新しい版は分からない)");
+            sb.AppendLine($"  最新版: {data.Latest.Label}");
             foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
                 sb.AppendLine($"  入っているパック: {p.Dir}");
             foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
@@ -315,7 +315,7 @@ namespace BveRefViewer
                 sb.AppendLine($"    使える版    {data.Ranges(i => v.ByCommit[i].Ok)}");
                 foreach (var n in v.Notes) sb.AppendLine("    ⚠ " + n);
             }
-            sb.AppendLine("  ※ 参照しているファイルとブレーキの設定から推定。走行中の動きは分からない。");
+            sb.AppendLine("  ※ 参照しているファイルとブレーキの設定から推定。");
             if (DcVehicles.Any(v => !v.LatestOk))
             {
                 var plan = DcRepairPlan.Build(DcVehicles);
