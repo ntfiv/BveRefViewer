@@ -18,6 +18,9 @@ namespace BveRefViewer
     {
         // ---- 上部ツールバー ----
         private readonly ToolStrip toolStrip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden };
+        private readonly ToolStrip pathStrip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, CanOverflow = false };
+        // ---- 下部(ステータスバーの上)の表示の操作 ----
+        private readonly ToolStrip viewStrip = new ToolStrip { GripStyle = ToolStripGripStyle.Hidden, Dock = DockStyle.Bottom };
         private readonly ToolStripTextBox txtPath = new ToolStripTextBox { AutoSize = false, Width = 520 };
         private readonly ToolStripDropDownButton btnRecent = new ToolStripDropDownButton("最近のファイル");
         private readonly ToolStripButton btnProblems = new ToolStripButton("問題のあるものだけ") { CheckOnClick = true };
@@ -138,8 +141,11 @@ namespace BveRefViewer
             {
                 if (e.KeyCode == Keys.Escape && IsLoading) { CancelLoad(); e.Handled = true; }
             };
+            // 後から追加したものほど外側(上端・下端)に付く
             Controls.Add(split);
+            Controls.Add(pathStrip);
             Controls.Add(toolStrip);
+            Controls.Add(viewStrip);
             Controls.Add(status);
             split.SplitterDistance = 620;
 
@@ -187,13 +193,16 @@ namespace BveRefViewer
 
         private void BuildToolStrip()
         {
-            var btnOpenFile = new ToolStripButton("開く...");
+            var btnOpenFile = new ToolStripButton("開く...", Glyph('', Color.FromArgb(0, 102, 204)));
             btnOpenFile.Click += (s, e) => ShowOpenDialog();
-            var btnReload = new ToolStripButton("再読み込み");
+            btnRecent.Image = Glyph('', Color.FromArgb(90, 90, 90));
+            var btnReload = new ToolStripButton("再読み込み", Glyph('', Color.FromArgb(0, 128, 0)));
             btnReload.Click += (s, e) => { if (currentFile != null) LoadFile(currentFile); };
-            var btnExpandAll = new ToolStripButton("すべて展開");
+            var btnExpandAll = new ToolStripButton("すべて展開", Glyph('', Color.FromArgb(0, 102, 204)));
             btnExpandAll.Click += (s, e) => { tree.BeginUpdate(); tree.ExpandAll(); tree.EndUpdate(); tree.SelectedNode?.EnsureVisible(); };
-            var btnCollapse = new ToolStripButton("折りたたむ");
+            var btnCollapse = new ToolStripButton("折りたたむ", Glyph('', Color.FromArgb(0, 102, 204)));
+            btnProblems.Image = Glyph('', Color.FromArgb(220, 120, 0));
+            btnTextures.Image = Glyph('', Color.FromArgb(120, 60, 160));
             btnCollapse.Click += (s, e) => { tree.BeginUpdate(); tree.CollapseAll(); ExpandDefault(); tree.EndUpdate(); };
             btnProblems.CheckedChanged += (s, e) => RebuildViews();
             btnTextures.Checked = TexturesOverride ?? ReadSetting("CheckTextures") == "1";
@@ -207,12 +216,49 @@ namespace BveRefViewer
                 if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; LoadFile(txtPath.Text.Trim().Trim('"')); }
             };
 
-            toolStrip.Items.AddRange(new ToolStripItem[]
+            // 上: 1段目はファイルを開く操作、2段目はファイル欄(幅いっぱい)。下(ステータスバーの上): 表示の操作
+            toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload });
+            pathStrip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ファイル:", Glyph('', Color.FromArgb(90, 90, 90))), txtPath });
+            pathStrip.Resize += (s, e) => FitPathBox();
+            viewStrip.Items.AddRange(new ToolStripItem[]
             {
-                btnOpenFile, btnRecent, btnReload, new ToolStripSeparator(),
-                new ToolStripLabel("ファイル:"), txtPath, new ToolStripSeparator(),
-                btnExpandAll, btnCollapse, btnProblems, new ToolStripSeparator(), btnTextures,
+                btnExpandAll, btnCollapse, new ToolStripSeparator(), btnProblems, new ToolStripSeparator(), btnTextures,
             });
+        }
+
+        /// <summary>ファイル欄をツールバーの幅いっぱいに広げる。</summary>
+        private void FitPathBox()
+        {
+            int used = pathStrip.Items.Cast<ToolStripItem>().Where(i => i != txtPath).Sum(i => i.Width + i.Margin.Horizontal);
+            txtPath.Width = Math.Max(200, pathStrip.DisplayRectangle.Width - used - txtPath.Margin.Horizontal - 8);
+        }
+
+        /// <summary>
+        /// ボタンのアイコン。Windows 標準のアイコン用フォント(Segoe MDL2 Assets)の文字を描く(画像ファイルを持たないため)。
+        /// フォントが無い環境ではアイコンなしにする。
+        /// </summary>
+        private static Image Glyph(char glyph, Color color)
+        {
+            try
+            {
+                using (var font = new Font("Segoe MDL2 Assets", 11F, FontStyle.Regular, GraphicsUnit.Point))
+                {
+                    if (!font.Name.Equals("Segoe MDL2 Assets", StringComparison.OrdinalIgnoreCase)) return null;
+                    var bmp = new Bitmap(16, 16);
+                    using (var g = Graphics.FromImage(bmp))
+                    using (var brush = new SolidBrush(color))
+                    using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                    {
+                        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                        g.DrawString(glyph.ToString(), font, brush, new RectangleF(-1, 0, 18, 17), sf);
+                    }
+                    return bmp;
+                }
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         private void BuildLeft()
