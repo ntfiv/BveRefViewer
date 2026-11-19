@@ -360,6 +360,13 @@ namespace BveRefViewer
                 AppendDcPack(sb);
                 sb.AppendLine();
             }
+            else if (DcPackData.Instance == null)
+            {
+                // 同梱データが壊れていると判定が黙って消えるので、読めなかったことを出す
+                sb.AppendLine("■ 気動車車両パック(BveDcTrainPack)");
+                sb.AppendLine("  ✗ 判定できません: " + (DcPackData.LoadError ?? "同梱のデータを読めません"));
+                sb.AppendLine();
+            }
 
             sb.AppendLine("■ 外部ライブラリ・共有データ(車両・路線のフォルダの外から読んでいるもの)");
             if (Libraries.Count == 0) sb.AppendLine("  ありません");

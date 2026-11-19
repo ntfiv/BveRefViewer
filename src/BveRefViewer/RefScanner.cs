@@ -774,8 +774,16 @@ namespace BveRefViewer
                 // Load・Disposeが無い配布プラグイン(ATS-N.dll等)も実際に動いているので、
                 // 警告するのはBVEが必ず呼ぶGetPluginVersion・Elapseが無いときだけにする
                 // (個々の関数の有無はプレビュー欄に✓/✗で出る)
-                else if (missing.Contains("Elapse") || missing.Contains("GetPluginVersion"))
-                    node.Warnings.Add("必須の関数がエクスポートされていません: " + string.Join(", ", missing));
+                else
+                {
+                    var required = missing.Where(f => f == "Elapse" || f == "GetPluginVersion").ToList();
+                    if (required.Count > 0)
+                    {
+                        var others = missing.Except(required).ToList();
+                        node.Warnings.Add("必須の関数がエクスポートされていません: " + string.Join(", ", required)
+                                          + (others.Count > 0 ? "(ほかに無いもの: " + string.Join(", ", others) + ")" : ""));
+                    }
+                }
             }
             else if (node.Kind != FileKind.AtsExPlugin)
             {

@@ -58,17 +58,27 @@ namespace BveRefViewer
         private static readonly Lazy<DcPackData> instance = new Lazy<DcPackData>(Load);
         /// <summary>埋め込みのデータ(読めなければnull)。</summary>
         public static DcPackData Instance => instance.Value;
+        /// <summary>埋め込みのデータを読めなかった理由(読めたらnull)。概要に出して、判定が黙って消えないようにする。</summary>
+        public static string LoadError { get; private set; }
 
         private static DcPackData Load()
         {
             try
             {
                 using (var s = typeof(DcPackData).Assembly.GetManifestResourceStream("DcTrainPack.dat"))
-                using (var r = new StreamReader(s, Encoding.UTF8))
-                    return Parse(r.ReadToEnd());
+                {
+                    if (s == null) { LoadError = "DcTrainPack.dat が exe に入っていません"; return null; }
+                    using (var r = new StreamReader(s, Encoding.UTF8))
+                    {
+                        var d = Parse(r.ReadToEnd());
+                        if (d.Commits.Count == 0) { LoadError = "DcTrainPack.dat に版のデータがありません"; return null; }
+                        return d;
+                    }
+                }
             }
-            catch (Exception)
+            catch (Exception ex)
             {
+                LoadError = "DcTrainPack.dat を読めません(" + ex.Message + ")";
                 return null;
             }
         }
@@ -1039,6 +1049,25 @@ namespace BveRefViewer
                 }
             }
             Manual.Sort(StringComparer.Ordinal);
+            RecordStamps();
+        }
+
+        // 計画を作ったときのファイルの更新日時と大きさ(書き換える前に、変わっていないか確かめる)
+        private readonly Dictionary<string, (DateTime time, long length)> stamps =
+            new Dictionary<string, (DateTime, long)>(StringComparer.OrdinalIgnoreCase);
+
+        private void RecordStamps()
+        {
+            foreach (var e in Edits)
+            {
+                if (stamps.ContainsKey(e.File)) continue;
+                try
+                {
+                    var fi = new FileInfo(e.File);
+                    if (fi.Exists) stamps[e.File] = (fi.LastWriteTimeUtc, fi.Length);
+                }
+                catch (Exception) { }
+            }
         }
 
         /// <summary>入っているパックの PluginSettings から、その方式の設定(例: DA → Dc20.txt)を探す。直下のものを優先する。</summary>
@@ -1140,6 +1169,8 @@ namespace BveRefViewer
         /// <summary>
         /// 計画どおりに書き換える。書き換える前のファイルは「元の名前.bak_日時」として残す。
         /// 文字コード・BOM・改行の形は元のファイルに合わせる。戻り値は結果の説明。
+        /// ファイルごとに、すべての書き換えが合うことを先に確かめ、1つでも合わなければそのファイルは書き換えない。
+        /// 計画を作ったあとにファイルが変わっていたときも書き換えない。
         /// </summary>
         public List<string> Apply()
         {
@@ -1148,43 +1179,78 @@ namespace BveRefViewer
             foreach (var g in Edits.GroupBy(e => e.File, StringComparer.OrdinalIgnoreCase))
             {
                 string file = g.Key;
+                string tmp = null;
                 try
                 {
+                    if (stamps.TryGetValue(file, out var st))
+                    {
+                        var fi = new FileInfo(file);
+                        if (!fi.Exists || fi.LastWriteTimeUtc != st.time || fi.Length != st.length)
+                        {
+                            log.Add($"✗ {file}: 確認したあとにファイルが変わったため、書き換えませんでした(読み込み直してから修復してください)");
+                            continue;
+                        }
+                    }
                     var text = BveText.Read(file, int.MaxValue);
                     var lines = text.Lines.ToList();
-                    // 行番号がずれないよう、後ろの行から直す
+                    var done = new List<string>();
+                    var failed = new List<string>();
+                    // 行番号がずれないよう、後ろの行から直す(合わないものがあっても最後まで確かめて、まとめて知らせる)
                     foreach (var e in g.OrderByDescending(x => x.Line))
                     {
                         int idx = e.Line - 1;
-                        if (idx < 0 || idx >= lines.Count) { log.Add($"✗ {file} {e.Line} 行目: 行がありません"); continue; }
+                        if (idx < 0 || idx >= lines.Count) { failed.Add($"✗ {file} {e.Line} 行目: 行がありません({e.Description})"); continue; }
                         // 同じ行で置き換えと追加がある場合は、置き換えてから後ろに足す
                         if (e.Find != null)
                         {
                             string after = e.ReplaceIn(lines[idx]);
-                            if (after == null) { log.Add($"✗ {file} {e.Line} 行目: 書き換える文字列が見つかりません({e.Description})"); continue; }
+                            if (after == null) { failed.Add($"✗ {file} {e.Line} 行目: 書き換える文字列が見つかりません({e.Description})"); continue; }
                             lines[idx] = after;
                         }
                         if (e.Insert != null) lines.InsertRange(idx + 1, e.Insert);
-                        log.Add($"✓ {file} {e.Line} 行目: {e.Description}");
+                        done.Add($"✓ {file} {e.Line} 行目: {e.Description}");
                     }
-                    string backup = file + ".bak_" + stamp;
-                    File.Copy(file, backup, false);
+                    if (failed.Count > 0)
+                    {
+                        log.AddRange(failed);
+                        log.Add($"  {file} は書き換えていません(合わない書き換えがあるため。ほかの {done.Count} 件も行っていません)");
+                        continue;
+                    }
+
+                    // 一時ファイルに書いてから置き換える(途中で失敗しても元のファイルが半端に残らないように)
                     var enc = text.Encoding ?? new UTF8Encoding(false);
                     string body = string.Join(text.CrLf ? "\r\n" : "\n", lines);
-                    using (var fs = new FileStream(file, FileMode.Create, FileAccess.Write))
+                    tmp = file + ".tmp_" + Guid.NewGuid().ToString("N").Substring(0, 8);
+                    using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
                     {
                         if (text.HasBom) { var pre = enc.GetPreamble(); fs.Write(pre, 0, pre.Length); }
                         var bytes = enc.GetBytes(body);
                         fs.Write(bytes, 0, bytes.Length);
                     }
+                    string backup = UniqueBackupName(file, stamp);
+                    File.Replace(tmp, file, backup, true);
+                    tmp = null;
+                    log.AddRange(done);
                     log.Add($"  元のファイル: {backup}");
                 }
                 catch (Exception ex)
                 {
                     log.Add($"✗ {file}: 書き換えられませんでした({ex.Message})");
                 }
+                finally
+                {
+                    if (tmp != null) { try { File.Delete(tmp); } catch (Exception) { } }
+                }
             }
             return log;
+        }
+
+        /// <summary>「元の名前.bak_日時」。同じ秒にもう一度修復したときは、後ろに _2・_3… を付ける。</summary>
+        private static string UniqueBackupName(string file, string stamp)
+        {
+            string name = file + ".bak_" + stamp;
+            for (int i = 2; File.Exists(name); i++) name = file + ".bak_" + stamp + "_" + i;
+            return name;
         }
     }
 }

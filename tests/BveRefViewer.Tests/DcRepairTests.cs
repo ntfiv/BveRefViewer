@@ -55,8 +55,24 @@ namespace BveRefViewer.Tests
             Assert.Contains(log, l => l.StartsWith("✓"));
         }
 
-        [Fact(Skip = "既知の問題: 同じファイルで置換が失敗しても挿入が適用され、部分的に書き換わったファイルが残る。" +
-                      "DcRepairPlan.Apply をファイル単位で原子的にしたら、この Skip を外して期待どおりになるか確認する")]
+        [Fact]
+        public void Apply_TwiceInSameSecond_KeepsBothBackups()
+        {
+            // 同じ秒に2回修復しても、2回目がバックアップ名の重複で失敗しない
+            string f = Path.Combine(dir, "pluginparams.txt");
+            File.WriteAllText(f, "[AutomaticBrakeSystem.dll]\nSystemType = DE\n", Sjis);
+            for (int i = 0; i < 2; i++)
+            {
+                var plan = new DcRepairPlan();
+                plan.Edits.Add(new DcRepairEdit { File = f, Line = 2, Insert = new List<string> { "K" + i + " = 1" }, Description = "insert" });
+                var log = plan.Apply();
+                Assert.DoesNotContain(log, l => l.StartsWith("✗"));
+            }
+            Assert.Equal(2, Directory.GetFiles(dir, "pluginparams.txt.bak_*").Length);
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp_*"));
+        }
+
+        [Fact]
         public void Apply_WhenOneEditFails_NothingIsWritten()
         {
             string f = Path.Combine(dir, "pluginparams.txt");

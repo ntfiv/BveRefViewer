@@ -220,16 +220,16 @@ namespace BveRefViewer
 
         private void BuildToolStrip()
         {
-            var btnOpenFile = new ToolStripButton("開く...", Glyph('', Color.FromArgb(0, 102, 204)));
+            var btnOpenFile = new ToolStripButton("開く...", Glyph('\uE8E5', Color.FromArgb(0, 102, 204)));
             btnOpenFile.Click += (s, e) => ShowOpenDialog();
-            btnRecent.Image = Glyph('', Color.FromArgb(90, 90, 90));
-            var btnReload = new ToolStripButton("再読み込み", Glyph('', Color.FromArgb(0, 128, 0)));
+            btnRecent.Image = Glyph('\uE81C', Color.FromArgb(90, 90, 90));
+            var btnReload = new ToolStripButton("再読み込み", Glyph('\uE72C', Color.FromArgb(0, 128, 0)));
             btnReload.Click += (s, e) => { if (currentFile != null) LoadFile(currentFile); };
-            var btnExpandAll = new ToolStripButton("すべて展開", Glyph('', Color.FromArgb(0, 102, 204)));
+            var btnExpandAll = new ToolStripButton("すべて展開", Glyph('\uE70D', Color.FromArgb(0, 102, 204)));
             btnExpandAll.Click += (s, e) => { tree.BeginUpdate(); tree.ExpandAll(); tree.EndUpdate(); tree.SelectedNode?.EnsureVisible(); };
-            var btnCollapse = new ToolStripButton("折りたたむ", Glyph('', Color.FromArgb(0, 102, 204)));
-            btnProblems.Image = Glyph('', Color.FromArgb(220, 120, 0));
-            btnTextures.Image = Glyph('', Color.FromArgb(120, 60, 160));
+            var btnCollapse = new ToolStripButton("折りたたむ", Glyph('\uE70E', Color.FromArgb(0, 102, 204)));
+            btnProblems.Image = Glyph('\uE7BA', Color.FromArgb(220, 120, 0));
+            btnTextures.Image = Glyph('\uE91B', Color.FromArgb(120, 60, 160));
             btnCollapse.Click += (s, e) => { tree.BeginUpdate(); tree.CollapseAll(); ExpandDefault(); tree.EndUpdate(); };
             btnProblems.CheckedChanged += (s, e) => RebuildViews();
             btnTextures.Checked = TexturesOverride ?? ReadSetting("CheckTextures") == "1";
@@ -245,7 +245,7 @@ namespace BveRefViewer
 
             // 上: 1段目はファイルを開く操作、2段目はファイル欄(幅いっぱい)。下(ステータスバーの上): 表示の操作
             toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload });
-            pathStrip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ファイル:", Glyph('', Color.FromArgb(90, 90, 90))), txtPath });
+            pathStrip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ファイル:", Glyph('\uE8A5', Color.FromArgb(90, 90, 90))), txtPath });
             pathStrip.Resize += (s, e) => FitPathBox();
             viewStrip.Items.AddRange(new ToolStripItem[]
             {
@@ -921,11 +921,12 @@ namespace BveRefViewer
             foreach (var d in dirs)
                 if (!roots.Any(r => d.StartsWith(r, StringComparison.OrdinalIgnoreCase))) roots.Add(d);
 
+            int scanned = 0;
             foreach (var dir in roots)
             {
                 foreach (var f in EnumerateFilesSafe(dir))
                 {
-                    if (result.Count % 256 == 0) token.ThrowIfCancellationRequested();
+                    if (++scanned % 256 == 0) token.ThrowIfCancellationRequested(); // 参照済みばかりでも効くよう、数えたファイルの数で見る
                     if (referenced.Contains(f)) continue;
                     if (result.Count >= 20000) return result;
                     try
