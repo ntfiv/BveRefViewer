@@ -559,6 +559,15 @@ namespace BveRefViewer
                 }
                 result.Add(dv);
 
+                // AutomaticBrakeSystem.dll なのに、運転台の圧力計が古いブレーキ DLL の ats101〜104 を読んでいる
+                if (dv.Brakes.Any(b => b.Kind == "SystemType") && dv.OldBrakes.Count == 0)
+                {
+                    var pe = DcRepairPlan.PanelEdits(dv);
+                    if (pe.Count > 0)
+                        dv.Notes.Add($"運転台の圧力計が {string.Join("・", pe.Select(e => Regex.Match(e.Description, @"ats10\d").Value).Distinct())} を読んでいます。" +
+                                     "AutomaticBrakeSystem.dll はここに圧力を書かないので、針が正しく動きません(mr・er・bp・bc に書き換える。ats101=er、102=mr、103=bp、104=bc)");
+                }
+
                 // ツリーの車両にも結果を出す
                 if (!dv.Installed.Ok)
                     v.Warnings.Add("気動車車両パック: 今入っているパックでは読み込めない可能性があります(" + dv.Installed.Describe(2) + ")");
@@ -1134,6 +1143,11 @@ namespace BveRefViewer
 
                 // (5) 音の設定に足りない項目を足す
                 if (soundEdit != null && doneRefs.Add(soundEdit.File + "\n[sound]")) Edits.Add(soundEdit);
+
+                // (6) 運転台の圧力計: 古いブレーキ DLL は ats101〜104 に圧力を書いていたが、AutomaticBrakeSystem.dll は書かない
+                //     (パックも 2024-09 に mr・er・bp・bc に書き換えた)。そのままだと針が別の値で回り続ける
+                foreach (var e in PanelEdits(c.Vehicle))
+                    if (doneRefs.Add(e.File + "\n" + e.Line)) Edits.Add(e);
             }
             Manual.Sort(StringComparer.Ordinal);
             RecordStamps();
@@ -1222,6 +1236,39 @@ namespace BveRefViewer
                 edit.Insert = new List<string> { "", $"[{snd.Section}]" }.Concat(lines).ToList();
             }
             return (edit, null);
+        }
+
+        /// <summary>古いブレーキ DLL が圧力を書いていた ATS パネルの番号 → BVE の圧力の Subject(パックの運転台の書き換えと同じ対応)。</summary>
+        private static readonly Dictionary<string, string> OldPressureSubjects = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            { "ats101", "er" }, { "ats102", "mr" }, { "ats103", "bp" }, { "ats104", "bc" },
+        };
+
+        /// <summary>車両の運転台パネルで、圧力計が ats101〜104 を読んでいる行を mr・er・bp・bc に書き換える。</summary>
+        internal static List<DcRepairEdit> PanelEdits(DcPackVehicle v)
+        {
+            var edits = new List<DcRepairEdit>();
+            var panels = v.Vehicle.DescendantsAndSelf().Where(n => n.Kind == FileKind.Panel && n.Exists)
+                          .Select(n => n.FullPath).Distinct(StringComparer.OrdinalIgnoreCase);
+            foreach (var file in panels)
+            {
+                string[] lines;
+                try { lines = BveText.Read(file, int.MaxValue).Lines; } catch (Exception) { continue; }
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    var m = Regex.Match(lines[i], @"^\s*Subject\s*=\s*(ats10[1-4])\b", RegexOptions.IgnoreCase);
+                    if (!m.Success) continue;
+                    string to = OldPressureSubjects[m.Groups[1].Value];
+                    edits.Add(new DcRepairEdit
+                    {
+                        File = file, Line = i + 1,
+                        Find = @"^\s*Subject\s*=\s*" + m.Groups[1].Value + @"\b.*$",
+                        Replace = $"Subject = {to}  ; 元は {m.Groups[1].Value}(BveRefViewer の応急修復で、パックと同じく BVE の圧力に書き換えた)",
+                        Description = $"圧力計 {m.Groups[1].Value} → {to}(AutomaticBrakeSystem.dll は ats101〜104 に圧力を書かないため)",
+                    });
+                }
+            }
+            return edits;
         }
 
         /// <summary>パック同梱の車両の音の設定から、その項目の音のファイル(フルパス)を探す。同じ方式の音のフォルダを優先する。</summary>
