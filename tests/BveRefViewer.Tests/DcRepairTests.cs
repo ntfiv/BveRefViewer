@@ -56,6 +56,27 @@ namespace BveRefViewer.Tests
         }
 
         [Fact]
+        public void MakeRelative_PointsFromSoundFolderToPack()
+        {
+            // 音の設定に足す行: 車両の Sound.txt のフォルダから、パックの音を相対パスで指す
+            string rel = DcRepairPlan.MakeRelative(@"C:\S\ntfiv\train\JRW_DC120\ATS\PluginData\De1a",
+                                                   @"C:\S\BveDcTrainPack-master\Sound\Brake\B3a\Exhaust.wav");
+            Assert.Equal(@"..\..\..\..\..\..\BveDcTrainPack-master\Sound\Brake\B3a\Exhaust.wav", rel);
+            Assert.Equal(@"D:\x.wav", DcRepairPlan.MakeRelative(@"C:\a", @"D:\x.wav"));
+        }
+
+        [Fact]
+        public void LatestData_DeRequiresRpExhaustSound_C26DoesNot()
+        {
+            // 最新版の DE は音の設定に RpExhaust・B3aExhaust が必須(無いと読み込みで止まる)。C26 は RpExhaust を読まない
+            var data = DcPackData.Instance;
+            var brake = data.BrakeAt(data.Latest.Index);
+            Assert.Contains("RpExhaust", brake.SoundRequired["DE"]);
+            Assert.Contains("B3aExhaust", brake.SoundRequired["DE"]);
+            Assert.DoesNotContain("RpExhaust", brake.SoundRequired["C26"]);
+        }
+
+        [Fact]
         public void Apply_TwiceInSameSecond_KeepsBothBackups()
         {
             // 同じ秒に2回修復しても、2回目がバックアップ名の重複で失敗しない

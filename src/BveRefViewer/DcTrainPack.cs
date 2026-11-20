@@ -35,6 +35,8 @@ namespace BveRefViewer
             public readonly Dictionary<string, string[]> Required = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
             /// <summary>弁の設定(BrksSettings…)のどれかで必須の項目。どの方式がどの弁を使うかは分からない。</summary>
             public readonly HashSet<string> ValveRequired = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            /// <summary>SystemType → 音の設定(Sound.txt の [AutomaticBrake])で必須の項目。音のクラスが無い版は空。</summary>
+            public readonly Dictionary<string, string[]> SoundRequired = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
         }
 
         public readonly List<Commit> Commits = new List<Commit>();
@@ -123,6 +125,7 @@ namespace BveRefViewer
                     case 'B':
                     case 'Q':
                     case 'Z':
+                    case 'N':
                         if (cur == null || p[1] != curRange)
                         {
                             cur = new BrakeDll { At = ParseRanges(p[1], n) };
@@ -132,6 +135,7 @@ namespace BveRefViewer
                         if (l[0] == 'S') foreach (var x in Split(p[2])) cur.Systems.Add(x);
                         else if (l[0] == 'B') foreach (var x in Split(p.Length > 2 ? p[2] : "")) cur.Formations.Add(x);
                         else if (l[0] == 'Q') cur.Required[p[2]] = Split(p[3]);
+                        else if (l[0] == 'N') cur.SoundRequired[p[2]] = Split(p[3]);
                         else foreach (var x in Split(p[3])) cur.ValveRequired.Add(x);
                         break;
                     case 'D':
@@ -245,6 +249,60 @@ namespace BveRefViewer
         public string Value;
         /// <summary>そのセクションに書かれている項目。</summary>
         public HashSet<string> Keys;
+        /// <summary>ブレーキの音の設定(SoundFilesRootPath が無ければnull)。</summary>
+        public DcSoundFile Sound;
+    }
+
+    /// <summary>
+    /// ブレーキの音の設定ファイル: SoundFilesRootPath のフォルダの OtherNoiseSoundTxtFileName(既定 Sound.txt)の、
+    /// OtherNoiseSoundTxtSectionName(既定 AutomaticBrake)のセクション。最新版は必須の音の項目が無いと読み込みで止まる。
+    /// </summary>
+    internal sealed class DcSoundFile
+    {
+        public string Path;
+        public string Section;
+        public bool Exists;
+        /// <summary>セクションに書かれている項目(ファイルが無ければ空)。</summary>
+        public HashSet<string> Keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>セクションの見出しの行と最後の項目の行(1始まり。セクションが無ければ0)、ファイルの行数。</summary>
+        public int HeaderLine, LastKeyLine, LineCount;
+
+        /// <summary>[AutomaticBrakeSystem.dll] の項目から読む(SoundFilesRootPath が無ければnull)。</summary>
+        internal static DcSoundFile Read(string configFile, IDictionary<string, string> sec)
+        {
+            if (!sec.TryGetValue("SoundFilesRootPath", out var root) || string.IsNullOrWhiteSpace(Strip(root))) return null;
+            sec.TryGetValue("OtherNoiseSoundTxtFileName", out var fn);
+            sec.TryGetValue("OtherNoiseSoundTxtSectionName", out var sn);
+            fn = Strip(fn) ?? "Sound.txt";
+            var s = new DcSoundFile { Section = Strip(sn) ?? "AutomaticBrake" };
+            try
+            {
+                string dir = System.IO.Path.GetDirectoryName(configFile);
+                s.Path = System.IO.Path.GetFullPath(System.IO.Path.Combine(dir, Strip(root).Replace('/', '\\'), fn));
+            }
+            catch (Exception) { return null; }
+            var ini = IniFile.Load(s.Path);
+            if (ini == null) return s;
+            s.Exists = true;
+            s.LineCount = ini.Text.Lines.Length;
+            if (ini.Sections.TryGetValue(s.Section, out var keys)) s.Keys.UnionWith(keys.Keys);
+            ini.SectionLines.TryGetValue(s.Section, out s.HeaderLine);
+            s.LastKeyLine = ini.KeyLines.Where(kv => kv.Key.StartsWith(s.Section + "\n", StringComparison.OrdinalIgnoreCase))
+                                       .Select(kv => kv.Value).DefaultIfEmpty(s.HeaderLine).Max();
+            return s;
+        }
+
+        private static string Strip(string v)
+        {
+            if (v == null) return null;
+            int c = v.IndexOfAny(new[] { ';', '#' });
+            if (c >= 0) v = v.Substring(0, c);
+            v = v.Trim().Trim('"');
+            return v.Length == 0 ? null : v;
+        }
+
+        /// <summary>その方式で足りない音の項目。</summary>
+        public List<string> Lacking(IEnumerable<string> required) => required.Where(k => !Keys.Contains(k)).ToList();
     }
 
     /// <summary>
@@ -579,7 +637,7 @@ namespace BveRefViewer
 
             if (!ini.Sections.TryGetValue("AutomaticBrakeSystem.dll", out var a)) return;
             if (a.TryGetValue("SystemType", out var st))
-                dv.Brakes.Add(new DcBrakeConfig { File = file, Kind = "SystemType", Value = st, Keys = new HashSet<string>(a.Keys, StringComparer.OrdinalIgnoreCase) });
+                dv.Brakes.Add(new DcBrakeConfig { File = file, Kind = "SystemType", Value = st, Keys = new HashSet<string>(a.Keys, StringComparer.OrdinalIgnoreCase), Sound = DcSoundFile.Read(file, a) });
             if (!a.TryGetValue("CombinedFormationType", out var cf)) return;
             dv.Brakes.Add(new DcBrakeConfig { File = file, Kind = "CombinedFormationType", Value = cf, Keys = new HashSet<string>(a.Keys, StringComparer.OrdinalIgnoreCase) });
 
@@ -602,7 +660,7 @@ namespace BveRefViewer
                 var car = IniFile.Load(carFile);
                 if (car == null) { dv.Notes.Add($"[{sec.Key}] の {fn} が見つからない({carFile})"); continue; }
                 if (car.Sections.TryGetValue("AutomaticBrakeSystem.dll", out var ca) && ca.TryGetValue("SystemType", out var cst))
-                    dv.Brakes.Add(new DcBrakeConfig { File = carFile, Kind = "SystemType", Value = cst, Keys = new HashSet<string>(ca.Keys, StringComparer.OrdinalIgnoreCase) });
+                    dv.Brakes.Add(new DcBrakeConfig { File = carFile, Kind = "SystemType", Value = cst, Keys = new HashSet<string>(ca.Keys, StringComparer.OrdinalIgnoreCase), Sound = DcSoundFile.Read(carFile, ca) });
             }
         }
 
@@ -655,6 +713,15 @@ namespace BveRefViewer
                     if (b.Kind != "SystemType" || !brake.Required.TryGetValue(b.Value, out var req)) continue;
                     foreach (var k in req)
                         if (!b.Keys.Contains(k) && !r.Lacks.Contains(k)) r.Lacks.Add(k);
+                }
+                // 音の設定(Sound.txt の [AutomaticBrake])の必須の項目
+                foreach (var b in v.Brakes.Where(x => x.Kind == "SystemType" && x.Sound != null))
+                {
+                    if (!brake.SoundRequired.TryGetValue(b.Value, out var sreq)) continue;
+                    string label = $"{Path.GetFileName(Path.GetDirectoryName(b.Sound.Path))}\\{Path.GetFileName(b.Sound.Path)} の [{b.Sound.Section}]";
+                    string lack = !b.Sound.Exists ? $"{label}(ファイルが無い)"
+                                : b.Sound.Lacking(sreq) is var ls && ls.Count > 0 ? $"{label} の {string.Join("・", ls)}" : null;
+                    if (lack != null && !r.Lacks.Contains(lack)) r.Lacks.Add(lack);
                 }
             }
             return r;
@@ -829,6 +896,13 @@ namespace BveRefViewer
                         plan.baseManual.Add($"{name}: {Path.GetFileName(b.File)} の {hint}");
                         continue;
                     }
+                    // 音の設定の必須の項目(Sound.txt の [AutomaticBrake])
+                    if (b.Sound != null && latestBrake.SoundRequired.TryGetValue(b.Value, out var sreq) && doneKeys.Add(b.Sound.Path + "\n[sound]"))
+                    {
+                        var (sEdit, sUnresolved) = SoundEdit(v, b.Value, b.Sound, sreq);
+                        if (sEdit != null) plan.baseEdits.Add(sEdit);
+                        if (sUnresolved != null) plan.baseManual.Add($"{name}: {sUnresolved}");
+                    }
                     if (!latestBrake.Required.TryGetValue(b.Value, out var req)) continue;
                     var lacks = req.Where(k => !b.Keys.Contains(k)).ToList();
                     if (lacks.Count == 0) continue;
@@ -981,6 +1055,16 @@ namespace BveRefViewer
                     if (val == null) unresolved.Add(k);
                     else lines.Add($"{k} = {val}");
                 }
+
+                // 音の設定(Sound.txt の [AutomaticBrake]): 最新版で必須の音の項目が無いと読み込みで止まるので、パック同梱の音を足す
+                DcRepairEdit soundEdit = null;
+                var sound = DcSoundFile.Read(ob.File, ob.Values);
+                if (sound != null && latestBrake.SoundRequired.TryGetValue(c.Target, out var sreq))
+                {
+                    string sUnresolved;
+                    (soundEdit, sUnresolved) = SoundEdit(c.Vehicle, c.Target, sound, sreq);
+                    if (sUnresolved != null) unresolved.Add(sUnresolved);
+                }
                 if (unresolved.Count > 0)
                 {
                     Manual.Add($"{c.Title}: SystemType = {c.Target} に移すのに必要な {string.Join("・", unresolved)} の値が決まらないため、自動では移しません"
@@ -1047,6 +1131,9 @@ namespace BveRefViewer
                             : $"SystemType = {c.Target} に必要な {string.Join("・", fromParams.Concat(fromTemplate))} を追加",
                     });
                 }
+
+                // (5) 音の設定に足りない項目を足す
+                if (soundEdit != null && doneRefs.Add(soundEdit.File + "\n[sound]")) Edits.Add(soundEdit);
             }
             Manual.Sort(StringComparer.Ordinal);
             RecordStamps();
@@ -1095,6 +1182,87 @@ namespace BveRefViewer
                 }
             }
             return null;
+        }
+
+        /// <summary>
+        /// 音の設定に足りない必須の項目を足す書き換え。値は、入っているパックの同じ方式の車両の音(パック同梱の
+        /// PluginSettings の SoundFilesRootPath と同じ名前のフォルダの Sound.txt)を、車両の Sound.txt からの相対パスで指す。
+        /// 足りないものが無ければ (null, null)。決まらない項目があれば、書き換えは作らず理由を返す。
+        /// </summary>
+        private static (DcRepairEdit edit, string unresolved) SoundEdit(DcPackVehicle v, string system, DcSoundFile snd, string[] required)
+        {
+            string label = $"{Path.GetFileName(Path.GetDirectoryName(snd.Path))}\\{Path.GetFileName(snd.Path)}";
+            if (!snd.Exists) return (null, $"音の設定 {snd.Path} が見つからないため、[{snd.Section}] の {string.Join("・", required)} を確かめられません");
+            var lacks = snd.Lacking(required);
+            if (lacks.Count == 0) return (null, null);
+            string dir = Path.GetDirectoryName(snd.Path);
+            var lines = new List<string>();
+            var missing = new List<string>();
+            string from = null;
+            foreach (var k in lacks)
+            {
+                var (wav, src) = FindPackSound(v, system, k);
+                if (wav == null) { missing.Add(k); continue; }
+                lines.Add($"{k} = {MakeRelative(dir, wav)}");
+                from = from ?? src;
+            }
+            if (missing.Count > 0)
+                return (null, $"音の設定 {label} の [{snd.Section}] に {string.Join("・", missing)} が必要ですが、入っているパックに同じ項目の音が見つかりません");
+            lines.Insert(0, $"; 気動車車両パック最新版に合わせて BveRefViewer の応急修復で追加({DateTime.Now:yyyy-MM-dd})。音はパック同梱の {RelativeToPack(from)} と同じ");
+            var edit = new DcRepairEdit { File = snd.Path, Description = $"音の設定の [{snd.Section}] に {string.Join("・", lacks)} を追加(パック同梱の音)" };
+            if (snd.HeaderLine > 0)
+            {
+                edit.Line = snd.LastKeyLine;
+                edit.Insert = lines;
+            }
+            else
+            {
+                // セクションが無ければ、ファイルの最後に足す
+                edit.Line = snd.LineCount;
+                edit.Insert = new List<string> { "", $"[{snd.Section}]" }.Concat(lines).ToList();
+            }
+            return (edit, null);
+        }
+
+        /// <summary>パック同梱の車両の音の設定から、その項目の音のファイル(フルパス)を探す。同じ方式の音のフォルダを優先する。</summary>
+        private static (string wav, string source) FindPackSound(DcPackVehicle v, string system, string key)
+        {
+            var template = FindTemplate(v, system);
+            string leaf = template?.Value("AutomaticBrakeSystem.dll", "SoundFilesRootPath")?.Trim().Trim('"').TrimEnd('\\', '/').Split('\\', '/').LastOrDefault();
+            foreach (var p in v.Packs.Where(x => x.Found))
+            {
+                string vdir = Path.Combine(p.Dir, "Vehicle");
+                if (!Directory.Exists(vdir)) continue;
+                List<string> files;
+                try { files = Directory.GetFiles(vdir, "Sound.txt", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); }
+                catch (Exception) { continue; }
+                var ordered = files.Where(f => leaf != null && string.Equals(Path.GetFileName(Path.GetDirectoryName(f)), leaf, StringComparison.OrdinalIgnoreCase))
+                                   .Concat(files.Where(f => leaf == null || !string.Equals(Path.GetFileName(Path.GetDirectoryName(f)), leaf, StringComparison.OrdinalIgnoreCase)));
+                foreach (var f in ordered)
+                {
+                    var ini = IniFile.Load(f);
+                    string val = Clean(ini?.Value("AutomaticBrake", key));
+                    if (val == null) continue;
+                    try
+                    {
+                        string full = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(f), val.Replace('/', '\\')));
+                        if (File.Exists(full)) return (full, f);
+                    }
+                    catch (Exception) { }
+                }
+            }
+            return (null, null);
+        }
+
+        /// <summary>フォルダからファイルへの相対パス(ドライブが違えばフルパス)。</summary>
+        internal static string MakeRelative(string fromDir, string toFile)
+        {
+            if (!string.Equals(Path.GetPathRoot(fromDir), Path.GetPathRoot(toFile), StringComparison.OrdinalIgnoreCase)) return toFile;
+            var from = fromDir.TrimEnd('\\').Split('\\');
+            var to = toFile.Split('\\');
+            int i = 0;
+            while (i < from.Length && i < to.Length - 1 && string.Equals(from[i], to[i], StringComparison.OrdinalIgnoreCase)) i++;
+            return string.Join("\\", Enumerable.Repeat("..", from.Length - i).Concat(to.Skip(i)));
         }
 
         private static string RelativeToPack(string path)

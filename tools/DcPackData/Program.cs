@@ -10,6 +10,7 @@
 //   S  範囲  名前,…                          AutomaticBrakeSystem.dll が知っている SystemType
 //   B  範囲  名前,…                          AutomaticBrakeSystem.dll が知っている CombinedFormationType
 //   Q  範囲  SystemType  項目,…              その SystemType で必須の項目(書かないと読み込みで止まる)
+//   N  範囲  SystemType  項目,…              その SystemType の音の設定(SoundFilesRootPath の Sound.txt の [AutomaticBrake])で必須の項目
 //   Z  範囲  弁の設定クラス  項目,…          弁ごとの設定(BrksSettings…)で必須の項目。どの方式がどの弁を使うかは
 //                                            DLL から分からないので、応急修復ではパック同梱の同じ方式の設定に書かれているものだけを使う
 //   D  DLL名  範囲                           方式ごとの古いブレーキ DLL(C26.dll など)がある版
@@ -20,6 +21,8 @@
 //
 // 必須かどうかは、その版の AutomaticBrakeSystem.dll の設定クラス(VclsSettings…)のプロパティに
 // UseDefaultOnLost 属性が付いているかで決める(DLL は実行せず、メタデータだけを読む)。
+// 音の設定は、音のクラス(VclsSoundEffects…)のプロパティに Default… 属性(DefaultAudioTrackParameters など)が無いものを必須とする。
+// 方式と音のクラスは名前で対応させ(VclsSoundEffectsC26 = C26)、無ければ共通のクラス(VclsSoundEffects_DcCommon)とみなす。
 
 using System.Diagnostics;
 using System.Reflection.Metadata;
@@ -129,6 +132,11 @@ foreach (var g in absInfo.Select((a, i) => (a, i)).Where(x => x.a != null).Group
         sb.AppendLine($"Q\t{r}\t{system}\t{string.Join(",", keys)}");
     foreach (var (cls, keys) in info.ValveRequired.OrderBy(k => k.Key))
         sb.AppendLine($"Z\t{r}\t{cls}\t{string.Join(",", keys)}");
+    foreach (var system in info.Systems.OrderBy(x => x))
+    {
+        var keys = info.SoundRequiredFor(system);
+        if (keys != null) sb.AppendLine($"N\t{r}\t{system}\t{string.Join(",", keys)}");
+    }
 }
 foreach (var (dll, (at, words)) in oldDlls.OrderBy(d => d.Key))
 {
@@ -211,6 +219,12 @@ class DllInfo
     public Dictionary<string, List<string>> Required = new(StringComparer.OrdinalIgnoreCase);
     /// <summary>弁の設定クラス(BrksSettings…) → 必須の項目。</summary>
     public Dictionary<string, List<string>> ValveRequired = new(StringComparer.Ordinal);
+    /// <summary>音のクラス(VclsSoundEffects の後ろ。例: C26、_DcCommon) → 必須の項目。</summary>
+    public Dictionary<string, List<string>> SoundRequired = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>その方式の音の必須の項目(音のクラスが無い版はnull)。</summary>
+    public List<string> SoundRequiredFor(string system)
+        => SoundRequired.TryGetValue(system, out var k) ? k : SoundRequired.TryGetValue("_DcCommon", out var c) ? c : null;
 
     public static DllInfo Analyze(byte[] bytes)
     {
@@ -245,6 +259,27 @@ class DllInfo
         {
             var t = md.GetTypeDefinition(th);
             var name = md.GetString(t.Name);
+            if (name.StartsWith("VclsSoundEffects"))
+            {
+                // 音のクラス: Default… 属性の無いプロパティが必須(基底の AtsBehaviour… の項目は除く)
+                var keys = new List<string>();
+                for (var cur = t; ;)
+                {
+                    foreach (var ph in cur.GetProperties())
+                    {
+                        var p = md.GetPropertyDefinition(ph);
+                        var attrs = p.GetCustomAttributes().Select(AttrName).ToList();
+                        var pname = md.GetString(p.Name);
+                        if (attrs.Any(a => a.StartsWith("Default") || a == "Skip") || keys.Contains(pname)) continue;
+                        keys.Add(pname);
+                    }
+                    if (cur.BaseType.Kind != HandleKind.TypeDefinition) break;
+                    cur = md.GetTypeDefinition((TypeDefinitionHandle)cur.BaseType);
+                    if (md.GetString(cur.Name).StartsWith("AtsBehaviour")) break;
+                }
+                if (keys.Count > 0) info.SoundRequired[name["VclsSoundEffects".Length..]] = keys;
+                continue;
+            }
             bool valve = name.StartsWith("BrksSettings");
             if (!name.StartsWith("VclsSettings") && !valve) continue;
             var required = new List<string>();
