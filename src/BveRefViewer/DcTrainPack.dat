@@ -2277,8 +2277,8 @@ Q	95-96	de	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorSt
 Z	95-96	BrksSettingsControlValveTypeA	ArVolume,SrVolume
 Z	95-96	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	95-96	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	95-96	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	95-96	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	95-96	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	95-96	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	97	c26,c2j,c3,da,dae,de,der
 B	97	
 Q	97	c26	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume
@@ -2291,8 +2291,8 @@ Q	97	smee	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorSta
 Z	97	BrksSettingsControlValveTypeA	ArVolume,SrVolume
 Z	97	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	97	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	97	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	97	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	97	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	97	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	98	c26,c2j,c3,da,dae,de,der
 B	98	
 Q	98	c26	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume
@@ -2305,8 +2305,8 @@ Q	98	smee	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorSta
 Z	98	BrksSettingsControlValveTypeA	ArVolume,SrVolume
 Z	98	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	98	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	98	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	98	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	98	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	98	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	99-101	c26,c2j,da,dae,de,der
 B	99-101	jr_dc183,jr_dc80,jr_dc_common
 Q	99-101	c26	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume,PistonArea,ShoeFriction
@@ -2321,12 +2321,12 @@ Z	99-101	BrksSettingsControlValveTypeA	ArVolume,SrVolume
 Z	99-101	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	99-101	BrksSettingsDynamicBrakeController	DyBcdEngineType
 Z	99-101	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	99-101	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	99-101	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	99-101	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	99-101	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	99-101	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	99-101	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	99-101	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	99-101	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	99-101	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	99-101	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	99-101	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	99-101	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	102	c26,c2j,da,dae,de,der
 B	102	jr_dc183,jr_dc80,jr_dc_common
 Q	102	c26	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume,PistonArea,ShoeFriction
@@ -2341,12 +2341,12 @@ Z	102	BrksSettingsControlValveTypeA	ArVolume,SrVolume
 Z	102	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	102	BrksSettingsDynamicBrakeController	DyBcdEngineType
 Z	102	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	102	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	102	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	102	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	102	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	102	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	102	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	102	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	102	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	102	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	102	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	102	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	102	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	103	c26,c2j,da,dae,de,der
 B	103	jr_dc181,jr_dc183,jr_dc80,jr_dc_common
 Q	103	c16	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume,PistonArea,ShoeFriction
@@ -2363,12 +2363,12 @@ Z	103	BrksSettingsControlValveTypeCa	QcBpVolumeRatio
 Z	103	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	103	BrksSettingsDynamicBrakeController	DyBcdEngineType
 Z	103	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	103	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	103	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	103	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	103	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	103	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	103	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	103	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	103	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	103	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	103	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	103	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	103	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	104	c26,c2j,da,dae,de,der
 B	104	jr_dc181,jr_dc183,jr_dc80,jr_dc_common
 Q	104	c16	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume,PistonArea,ShoeFriction
@@ -2385,12 +2385,12 @@ Z	104	BrksSettingsControlValveTypeCa	QcBpVolumeRatio
 Z	104	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	104	BrksSettingsDynamicBrakeController	DyBcdEngineType
 Z	104	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	104	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	104	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	104	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	104	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	104	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	104	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	104	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	104	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	104	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	104	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	104	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	104	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 S	105-107	c26,c2j,da,dae,de,der
 B	105-107	jr_dc181,jr_dc183,jr_dc80,jr_dc_common
 Q	105-107	c16	CompressorRpmReductionRatio,CompressorSupplyLiterPerMinute,GovernorStartKiloPascal,GovernorStopKiloPascal,MrPipeVolume,BrakePipeVolume,BcVolume,PistonArea,ShoeFriction
@@ -2407,12 +2407,12 @@ Z	105-107	BrksSettingsControlValveTypeCa	QcBpVolumeRatio
 Z	105-107	BrksSettingsControlValveTypeKu1	QcBpVolumeRatio
 Z	105-107	BrksSettingsDynamicBrakeController	DyBcdEngineType
 Z	105-107	BrksSettingsVariableLoadValveTypeU2	MinimumBcPressureKiloPascal,MaximumBcPressureKiloPascal,MaximumLoadRate,InShotStartKiloPascal,InShotEndKiloPascal,InShotRate
-N	105-107	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	105-107	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	105-107	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	105-107	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	105-107	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
-N	105-107	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,B3aExhaust,EvBpDropping,BcExhaust
+N	105-107	c26	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	105-107	c2j	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	105-107	da	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	105-107	dae	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	105-107	de	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
+N	105-107	der	ErDropping,ErCharging,ErPistonDropping,BpCharging,BpExhaust,RpExhaust,Controller_0To1,Controller_1To2,Controller_2To3,Controller_MinMax,B3aExhaust,GovernorOn,GovernorOff,EvBpDropping,BcExhaust
 D	c16.dll	45-102
 W	c16.dll	71-102	CurrentWorkingDirectory
 D	c26.dll	24-94

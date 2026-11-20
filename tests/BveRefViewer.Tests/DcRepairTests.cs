@@ -73,6 +73,9 @@ namespace BveRefViewer.Tests
             var brake = data.BrakeAt(data.Latest.Index);
             Assert.Contains("RpExhaust", brake.SoundRequired["DE"]);
             Assert.Contains("B3aExhaust", brake.SoundRequired["DE"]);
+            // Default… 属性の付いた音(音量の既定値があるだけ)も必須(実機で Controller_0To1 が無いと止まった)
+            Assert.Contains("Controller_0To1", brake.SoundRequired["DE"]);
+            Assert.DoesNotContain("ShoeNoise", brake.SoundRequired["DE"]);
             Assert.DoesNotContain("RpExhaust", brake.SoundRequired["C26"]);
         }
 

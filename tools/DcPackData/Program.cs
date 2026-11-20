@@ -21,7 +21,7 @@
 //
 // 必須かどうかは、その版の AutomaticBrakeSystem.dll の設定クラス(VclsSettings…)のプロパティに
 // UseDefaultOnLost 属性が付いているかで決める(DLL は実行せず、メタデータだけを読む)。
-// 音の設定は、音のクラス(VclsSoundEffects…)のプロパティに Default… 属性(DefaultAudioTrackParameters など)が無いものを必須とする。
+// 音の設定は、音のクラス(VclsSoundEffects…)の型が AtsAudioTrack のプロパティをすべて必須とする。
 // 方式と音のクラスは名前で対応させ(VclsSoundEffectsC26 = C26)、無ければ共通のクラス(VclsSoundEffects_DcCommon)とみなす。
 
 using System.Diagnostics;
@@ -261,7 +261,9 @@ class DllInfo
             var name = md.GetString(t.Name);
             if (name.StartsWith("VclsSoundEffects"))
             {
-                // 音のクラス: Default… 属性の無いプロパティが必須(基底の AtsBehaviour… の項目は除く)
+                // 音のクラス: 型が AtsAudioTrack のプロパティはすべて必須(Default… 属性は音量などの既定値で、省略できる印ではない。
+                // 実機で Controller_0To1 が無いと止まることを確認)。AtsMotorNoise(ShoeNoise)は別のファイルから読むので除く。
+                // 基底の AtsBehaviour… の項目も除く
                 var keys = new List<string>();
                 for (var cur = t; ;)
                 {
@@ -270,7 +272,8 @@ class DllInfo
                         var p = md.GetPropertyDefinition(ph);
                         var attrs = p.GetCustomAttributes().Select(AttrName).ToList();
                         var pname = md.GetString(p.Name);
-                        if (attrs.Any(a => a.StartsWith("Default") || a == "Skip") || keys.Contains(pname)) continue;
+                        var type = p.DecodeSignature(new TypeNames(md), null).ReturnType;
+                        if (type != "AtsAudioTrack" || attrs.Contains("Skip") || keys.Contains(pname)) continue;
                         keys.Add(pname);
                     }
                     if (cur.BaseType.Kind != HandleKind.TypeDefinition) break;
@@ -307,4 +310,23 @@ class DllInfo
         }
         return info;
     }
+}
+
+/// <summary>プロパティの型の名前を読む(型を比べるだけなので、ジェネリックなどは大まかな名前で返す)。</summary>
+class TypeNames(MetadataReader md) : ISignatureTypeProvider<string, object>
+{
+    public string GetPrimitiveType(PrimitiveTypeCode c) => c.ToString();
+    public string GetTypeFromDefinition(MetadataReader r, TypeDefinitionHandle h, byte k) => md.GetString(md.GetTypeDefinition(h).Name);
+    public string GetTypeFromReference(MetadataReader r, TypeReferenceHandle h, byte k) => md.GetString(md.GetTypeReference(h).Name);
+    public string GetTypeFromSpecification(MetadataReader r, object c, TypeSpecificationHandle h, byte k) => "?";
+    public string GetSZArrayType(string e) => e + "[]";
+    public string GetArrayType(string e, ArrayShape s) => e + "[,]";
+    public string GetByReferenceType(string e) => e + "&";
+    public string GetPointerType(string e) => e + "*";
+    public string GetGenericInstantiation(string g, System.Collections.Immutable.ImmutableArray<string> a) => g + "<" + string.Join(",", a) + ">";
+    public string GetGenericTypeParameter(object c, int i) => "T" + i;
+    public string GetGenericMethodParameter(object c, int i) => "M" + i;
+    public string GetFunctionPointerType(MethodSignature<string> s) => "fn";
+    public string GetModifiedType(string m, string u, bool r) => u;
+    public string GetPinnedType(string e) => e;
 }
