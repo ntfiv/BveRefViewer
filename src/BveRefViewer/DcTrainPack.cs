@@ -386,6 +386,8 @@ namespace BveRefViewer
         public bool HasCore;
         /// <summary>版が決まった(または最も近い)版との、ノッチ曲線だけの差の数。版の判定には使わない。</summary>
         public int NotchDiff;
+        /// <summary>そのうち、版に無いのにディスクにあるノッチ曲線の数(0 なら「消しただけ」)。</summary>
+        public int NotchExtra;
         /// <summary>入っている AutomaticBrakeSystem.dll と同じ中身の版(無ければ空。データより新しい版の可能性)。</summary>
         public readonly List<int> BrakeDllVersions = new List<int>();
         public bool HasBrakeDll;
@@ -401,7 +403,9 @@ namespace BveRefViewer
         {
             if (!Found) return "見つからない";
             if (!HasCore) return "版を判定できません(プラグイン・PluginSettings のファイルがありません)";
-            string notch = NotchDiff > 0 ? $"。ノッチ曲線に差 {NotchDiff} 件(版の判定には使っていません)" : "";
+            string notch = NotchDiff == 0 ? ""
+                : NotchExtra == 0 ? $"。ノッチ曲線が {NotchDiff} 件少ない(使わない分を消したものとみなします)"
+                : $"。ノッチ曲線に差 {NotchDiff} 件(版の判定には使っていません)";
             // 例: 「最新版 b4be0d4(2025-01-30) or a82a7b2(2025-07-07)」(中身が同じ版の最初と最後)
             if (Matching.Count > 0)
                 return (IsLatest(d) ? "最新版 " : "") + d.Commits[Matching[0]].Label
@@ -444,6 +448,7 @@ namespace BveRefViewer
             ps.HasCore = core.Count > 0;
             var notchOnDisk = new HashSet<string>(listed.Where(p => p.StartsWith("notch/")));
             var notchDiffs = new int[d.Commits.Count];
+            var notchExtra = new int[d.Commits.Count]; // その版に無いのにディスクにある数(消しただけなら 0)
             int best = int.MaxValue;
             for (int c = 0; c < d.Commits.Count; c++)
             {
@@ -453,12 +458,23 @@ namespace BveRefViewer
                 foreach (var h in hashes)
                     if (dllAt[c].TryGetValue(h.Key, out var oid) && oid != h.Value) diff++;
                 var notchTree = new HashSet<string>(tree.Where(p => p.StartsWith("notch/")));
-                notchDiffs[c] = notchTree.Count(p => !notchOnDisk.Contains(p)) + notchOnDisk.Count(p => !notchTree.Contains(p));
+                notchExtra[c] = notchOnDisk.Count(p => !notchTree.Contains(p));
+                notchDiffs[c] = notchTree.Count(p => !notchOnDisk.Contains(p)) + notchExtra[c];
                 if (diff == 0) ps.Matching.Add(c);
                 if (diff <= best) { best = diff; ps.Nearest = c; ps.NearestDiff = diff; }
             }
-            int basis = ps.Matching.Count > 0 ? ps.Matching[0] : ps.Nearest;
-            if (basis >= 0) ps.NotchDiff = notchDiffs[basis];
+            // 本体が同じ版を、ノッチ曲線で絞る(ノッチだけでは「一致しない」にはしない):
+            //   ノッチまで同じ版があればそれに。無ければ、ディスクのノッチがすべてその版にある版(使わない分を消しただけ)に。
+            //   どちらも無ければ本体が同じ版のまま。ノッチの差は、残った版のうちいちばん近いものとの差を伝える
+            if (ps.Matching.Count > 0)
+            {
+                if (ps.Matching.Any(c => notchDiffs[c] == 0)) ps.Matching.RemoveAll(c => notchDiffs[c] != 0);
+                else if (ps.Matching.Any(c => notchExtra[c] == 0)) ps.Matching.RemoveAll(c => notchExtra[c] != 0);
+                int closest = ps.Matching.OrderBy(c => notchDiffs[c]).ThenByDescending(c => c).First();
+                ps.NotchDiff = notchDiffs[closest];
+                ps.NotchExtra = notchExtra[closest];
+            }
+            else if (ps.Nearest >= 0) { ps.NotchDiff = notchDiffs[ps.Nearest]; ps.NotchExtra = notchExtra[ps.Nearest]; }
             const string brakeDll = "plugin/airbrake/automaticbrakesystem.dll";
             if (hashes.TryGetValue(brakeDll, out var brakeOid))
             {
@@ -1108,7 +1124,12 @@ namespace BveRefViewer
                 {
                     string sUnresolved;
                     (soundEdit, sUnresolved) = SoundEdit(c.Vehicle, c.Target, sound, sreq);
-                    if (sUnresolved != null) unresolved.Add(sUnresolved);
+                    if (sUnresolved != null)
+                    {
+                        // 音が決まらないまま移すと、最新版は読み込みで止まるので移さない
+                        Manual.Add($"{c.Title}: {sUnresolved}。音が決まらないため、自動では移しません");
+                        continue;
+                    }
                 }
                 if (unresolved.Count > 0)
                 {

@@ -48,13 +48,28 @@ namespace BveRefViewer.Tests
             var b = DcPackInstall.Detect(MakePack(settings.Concat(notch)), data);
 
             Assert.True(a.HasCore);
-            Assert.Equal(a.Matching, b.Matching);
+            // ノッチは版を絞ることはあっても、本体が合う版を「一致しない」にはしない
+            Assert.All(b.Matching, c => Assert.Contains(c, a.Matching));
+            Assert.Equal(a.Matching.Count == 0, b.Matching.Count == 0);
             Assert.Equal(a.Nearest, b.Nearest);
             Assert.Equal(a.NearestDiff, b.NearestDiff);
-            // ノッチが無い分は「差」として伝わる(判定そのものは変わらない)
+            // ノッチを消しただけ(ディスクに余分なノッチが無い)なら「少ない」として伝わる
             Assert.True(a.NotchDiff > 0);
+            Assert.Equal(0, a.NotchExtra);
             Assert.True(b.NotchDiff <= a.NotchDiff);
-            Assert.Contains("ノッチ曲線に差", a.Describe(data));
+            Assert.Contains("ノッチ曲線が", a.Describe(data));
+            Assert.Contains("少ない", a.Describe(data));
+        }
+
+        [Fact]
+        public void NotchFilesOfOtherVersion_AreReportedAsDifference()
+        {
+            // 最新版に無いノッチがディスクにあれば、「消しただけ」ではなく差として伝える
+            int latest = data.Latest.Index;
+            var settings = data.ListedAt(latest).Where(p => p.StartsWith("pluginsettings/")).ToList();
+            var p = DcPackInstall.Detect(MakePack(settings.Concat(new[] { "notch/not_in_any_version/x.csv" })), data);
+            Assert.True(p.NotchExtra > 0);
+            Assert.Contains("ノッチ曲線に差", p.Describe(data));
         }
 
         [Fact]
