@@ -63,6 +63,27 @@ namespace BveRefViewer.Tests
         }
 
         [Fact]
+        public void RequiredSince_PistonArea_StartsAt20240930()
+        {
+            // 2024-09-30 の必須化(PistonArea・ShoeFriction)が境目であることの固定
+            Assert.Equal("bf1717a(2024-09-30)", Data.RequiredSince("C26", "PistonArea"));
+            Assert.Equal("bf1717a(2024-09-30)", Data.RequiredSince("C26", "ShoeFriction"));
+        }
+
+        [Fact]
+        public void RequiredSince_BcVolume_StartsAtUnification()
+        {
+            // 一本化(2024-09-07)時点ですでに必須だった項目は、その版が返る
+            Assert.Equal("69d6c40(2024-09-07)", Data.RequiredSince("C26", "BcVolume"));
+        }
+
+        [Fact]
+        public void RequiredSince_UnknownKey_IsNull()
+        {
+            Assert.Null(Data.RequiredSince("C26", "NoSuchKey"));
+        }
+
+        [Fact]
         public void Renames_HasDmf15HsaFolder()
         {
             Assert.Contains(Data.Renames, r => r.from.Contains("Dmf15Hsa_Dw10_2995_810"));

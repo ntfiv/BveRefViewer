@@ -192,6 +192,25 @@ namespace BveRefViewer
         internal static bool IsListed(string rel)
             => rel.StartsWith("notch/") || rel.StartsWith("pluginsettings/") || IsPluginDll(rel);
 
+        /// <summary>
+        /// 版を決める本体のパス(プラグイン DLL と PluginSettings)。
+        /// ノッチ曲線は車両ごとに要・不要が分かれ、使わない分を消すことも多いので、版の判定には使わない。
+        /// </summary>
+        internal static bool IsCoreListed(string rel)
+            => rel.StartsWith("pluginsettings/") || IsPluginDll(rel);
+
+        /// <summary>その方式でその項目が必須になった最初の版の表示(どの版でも必須でなければnull)。</summary>
+        public string RequiredSince(string system, string key)
+        {
+            for (int c = 0; c < Commits.Count; c++)
+            {
+                var b = BrakeAt(c);
+                if (b != null && b.Required.TryGetValue(system, out var req) && req.Contains(key, StringComparer.OrdinalIgnoreCase))
+                    return Commits[c].Label;
+            }
+            return null;
+        }
+
         internal static bool IsPluginDll(string rel)
             => rel.EndsWith(".dll") && (rel.StartsWith("plugin/") || rel.StartsWith("plugin64/"));
 
@@ -363,6 +382,10 @@ namespace BveRefViewer
         /// <summary>中身が同じ版(DLL・ノッチ曲線・PluginSettings で比べる)。</summary>
         public readonly List<int> Matching = new List<int>();
         public int Nearest = -1, NearestDiff;
+        /// <summary>版の判定に使う本体(プラグイン DLL・PluginSettings)のファイルが1つでもあったか。</summary>
+        public bool HasCore;
+        /// <summary>版が決まった(または最も近い)版との、ノッチ曲線だけの差の数。版の判定には使わない。</summary>
+        public int NotchDiff;
         /// <summary>入っている AutomaticBrakeSystem.dll と同じ中身の版(無ければ空。データより新しい版の可能性)。</summary>
         public readonly List<int> BrakeDllVersions = new List<int>();
         public bool HasBrakeDll;
@@ -377,15 +400,17 @@ namespace BveRefViewer
         public string Describe(DcPackData d)
         {
             if (!Found) return "見つからない";
+            if (!HasCore) return "版を判定できません(プラグイン・PluginSettings のファイルがありません)";
+            string notch = NotchDiff > 0 ? $"。ノッチ曲線に差 {NotchDiff} 件(版の判定には使っていません)" : "";
             // 例: 「最新版 b4be0d4(2025-01-30) or a82a7b2(2025-07-07)」(中身が同じ版の最初と最後)
             if (Matching.Count > 0)
                 return (IsLatest(d) ? "最新版 " : "") + d.Commits[Matching[0]].Label
-                       + (Matching.Count > 1 ? " or " + d.Commits[Matching[Matching.Count - 1]].Label : "");
+                       + (Matching.Count > 1 ? " or " + d.Commits[Matching[Matching.Count - 1]].Label : "") + notch;
             if (HasBrakeDll && BrakeDllVersions.Count == 0)
-                return "どの版とも一致しない(ブレーキの DLL が同梱データに無いので、データより新しい版か、手を加えたパックの可能性)";
+                return "どの版とも一致しない(ブレーキの DLL が同梱データに無いので、データより新しい版か、手を加えたパックの可能性)" + notch;
             return Nearest >= 0
-                ? $"どの版とも一致しない(いちばん近いのは {d.Commits[Nearest].Label}、違うファイル {NearestDiff} 個)"
-                : "どの版とも一致しない";
+                ? $"どの版とも一致しない(いちばん近いのは {d.Commits[Nearest].Label}、本体の違うファイル {NearestDiff} 個)" + notch
+                : "どの版とも一致しない" + notch;
         }
 
         internal static DcPackInstall Detect(string dir, DcPackData d)
@@ -413,16 +438,27 @@ namespace BveRefViewer
                 for (int c = 0; c < d.Commits.Count; c++)
                     if (kv.Value[c]) dllAt[c][kv.Key.path] = kv.Key.oid;
 
+            // 版は本体(プラグイン DLL と PluginSettings)で決める。ノッチ曲線は使わない車両の分を消すことが多く、
+            // 含めると「どの版とも一致しない」になりやすいので、差の数だけを数えて別に伝える
+            var core = new HashSet<string>(listed.Where(DcPackData.IsCoreListed));
+            ps.HasCore = core.Count > 0;
+            var notchOnDisk = new HashSet<string>(listed.Where(p => p.StartsWith("notch/")));
+            var notchDiffs = new int[d.Commits.Count];
             int best = int.MaxValue;
             for (int c = 0; c < d.Commits.Count; c++)
             {
                 var tree = d.ListedAt(c);
-                int diff = tree.Count(p => !listed.Contains(p)) + listed.Count(p => !tree.Contains(p));
+                var coreTree = new HashSet<string>(tree.Where(DcPackData.IsCoreListed));
+                int diff = coreTree.Count(p => !core.Contains(p)) + core.Count(p => !coreTree.Contains(p));
                 foreach (var h in hashes)
                     if (dllAt[c].TryGetValue(h.Key, out var oid) && oid != h.Value) diff++;
+                var notchTree = new HashSet<string>(tree.Where(p => p.StartsWith("notch/")));
+                notchDiffs[c] = notchTree.Count(p => !notchOnDisk.Contains(p)) + notchOnDisk.Count(p => !notchTree.Contains(p));
                 if (diff == 0) ps.Matching.Add(c);
                 if (diff <= best) { best = diff; ps.Nearest = c; ps.NearestDiff = diff; }
             }
+            int basis = ps.Matching.Count > 0 ? ps.Matching[0] : ps.Nearest;
+            if (basis >= 0) ps.NotchDiff = notchDiffs[basis];
             const string brakeDll = "plugin/airbrake/automaticbrakesystem.dll";
             if (hashes.TryGetValue(brakeDll, out var brakeOid))
             {
@@ -1318,7 +1354,7 @@ namespace BveRefViewer
         }
 
         /// <summary>値の後ろのコメント(「; …」)と前後の空白を外す。空ならnull。</summary>
-        private static string Clean(string v)
+        internal static string Clean(string v)
         {
             if (v == null) return null;
             int c = v.IndexOfAny(new[] { ';', '#' });

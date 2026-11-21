@@ -295,32 +295,99 @@ namespace BveRefViewer
             return string.Join("   |   ", parts);
         }
 
-        /// <summary>「■ 気動車車両パック」の欄: 入っているパックの版、車両ごとの今のパック・最新版での結果と使える版。</summary>
+        /// <summary>
+        /// 「■ 気動車車両パック」の欄: 車両ごとに結論(今のパック・最新版)を先に書き、× の軸だけ理由と直し方を続ける。
+        /// 入っているパックの版は最後にまとめる。
+        /// </summary>
         private void AppendDcPack(StringBuilder sb)
         {
             var data = DcPackData.Instance;
-            sb.AppendLine("■ 気動車車両パック(BveDcTrainPack)");
-            sb.AppendLine($"  最新版: {data.Latest.Label}");
-            foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
-                sb.AppendLine($"  入っているパック: {p.Dir}");
-            foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
-                sb.AppendLine($"    → {p.Describe(data)}");
+            sb.AppendLine($"■ 気動車車両パック(BveDcTrainPack)   最新版: {data.Latest.Label}");
             foreach (var v in DcVehicles)
             {
-                string brake = v.Brakes.Count == 0 ? "" : "   ブレーキ: " + string.Join("、", v.Brakes.Select(b => $"{b.Kind} = {b.Value}").Distinct());
-                sb.AppendLine($"  {Path.GetFileName(v.Vehicle.FullPath)}   パックのファイル {v.Refs.Count} 個を参照{brake}");
-                sb.AppendLine($"    今のパック  {(v.Installed.Ok ? "○" : "×  " + v.Installed.Describe())}"
+                sb.AppendLine($"  {Path.GetFileName(v.Vehicle.FullPath)}   今のパック {(v.Installed.Ok ? "○" : "×")} / 最新版 {(v.LatestOk ? "○" : "×")}"
                               + (v.InstalledBrakeUnknown ? "(ブレーキの必須項目は確かめられない)" : ""));
-                sb.AppendLine($"    最新版      {(v.LatestOk ? "○" : "×  " + v.LatestCheck.Describe())}");
-                sb.AppendLine($"    使える版    {data.Ranges(i => v.ByCommit[i].Ok)}");
+                var brakes = v.Brakes.Select(b => $"{b.Kind} = {b.Value}").Distinct().ToList();
+                if (brakes.Count > 0)
+                    foreach (var b in brakes) sb.AppendLine($"    ブレーキ: {b}(パックのファイル {v.Refs.Count} 個を参照)");
+                else
+                    sb.AppendLine($"    パックのファイル {v.Refs.Count} 個を参照");
+                if (!v.Installed.Ok)
+                    sb.AppendLine("    今のパックで足りないもの: " + v.Installed.Describe());
+                if (!v.LatestOk)
+                {
+                    var latest = v.LatestCheck;
+                    if (latest.Fatal != null)
+                    {
+                        sb.AppendLine("    最新版では: " + latest.Fatal);
+                    }
+                    else
+                    {
+                        if (latest.Missing.Count > 0)
+                            sb.AppendLine($"    最新版に無いファイル {latest.Missing.Count} 個(" + string.Join("、", latest.Missing.Take(4)) + (latest.Missing.Count > 4 ? " …" : "") + ")");
+                        foreach (var line in BrakeIssueLines(v, data)) sb.AppendLine("    " + line);
+                        var keyLacks = BrakeKeyLacks(v, data);
+                        var other = latest.Lacks.Where(x => !keyLacks.Contains(x)).ToList();
+                        if (other.Count > 0) sb.AppendLine("    最新版で合わない設定: " + string.Join("、", other));
+                    }
+                    sb.AppendLine($"    使える版: {data.Ranges(i => v.ByCommit[i].Ok)}");
+                }
                 foreach (var n in v.Notes) sb.AppendLine("    ⚠ " + n);
             }
+            foreach (var p in DcVehicles.SelectMany(v => v.Packs).Distinct())
+                sb.AppendLine($"  入っているパック: {p.Dir} → {p.Describe(data)}");
             sb.AppendLine("  ※ 参照しているファイルとブレーキの設定から推定。");
             if (DcVehicles.Any(v => !v.LatestOk))
             {
                 var plan = DcRepairPlan.Build(DcVehicles);
                 sb.AppendLine($"  応急修復: 自動 {plan.Edits.Count} 件、手で直す {plan.Manual.Count} 件(上のボタンで確認)");
             }
+        }
+
+        /// <summary>最新版で足りないブレーキの必須項目の名前の一式(理由の振り分けに使う)。</summary>
+        private static HashSet<string> BrakeKeyLacks(DcPackVehicle v, DcPackData data)
+        {
+            var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var latestBrake = data.BrakeAt(data.Latest.Index);
+            if (latestBrake == null) return set;
+            foreach (var b in v.Brakes.Where(x => x.Kind == "SystemType"))
+            {
+                if (!latestBrake.Systems.Contains(b.Value)) continue;
+                if (!latestBrake.Required.TryGetValue(b.Value, out var req)) continue;
+                foreach (var k in req) if (!b.Keys.Contains(k)) set.Add(k);
+            }
+            return set;
+        }
+
+        /// <summary>
+        /// 最新版で足りないブレーキの必須項目を、必須になった版ごとに書き、直し方(性能ファイルの [Brake] の値)まで添える。
+        /// </summary>
+        private List<string> BrakeIssueLines(DcPackVehicle v, DcPackData data)
+        {
+            var lines = new List<string>();
+            var latestBrake = data.BrakeAt(data.Latest.Index);
+            if (latestBrake == null) return lines;
+            // 直し方の値の出所(車両の性能ファイルの [Brake])。応急修復の計画と同じ取り方をする
+            var brakeParams = v.Vehicle.Children.FirstOrDefault(c => c.Kind == FileKind.Parameters && c.Exists);
+            var pIni = brakeParams != null ? IniFile.Load(brakeParams.FullPath) : null;
+            foreach (var b in v.Brakes.Where(x => x.Kind == "SystemType"))
+            {
+                if (!latestBrake.Systems.Contains(b.Value)) continue; // 方式そのものを知らない場合は「合わない設定」の行で出す
+                if (!latestBrake.Required.TryGetValue(b.Value, out var req)) continue;
+                var lacks = req.Where(k => !b.Keys.Contains(k)).ToList();
+                if (lacks.Count == 0) continue;
+                foreach (var g in lacks.GroupBy(k => data.RequiredSince(b.Value, k) ?? "以前から"))
+                    lines.Add($"{g.Key} から必須の項目が無い: {string.Join("、", g)}({b.Kind} = {b.Value}、{Path.GetFileName(b.File)})");
+                var fixable = lacks.Where(k => (k == "PistonArea" || k == "ShoeFriction") && DcRepairPlan.Clean(pIni?.Value("Brake", k)) != null).ToList();
+                if (fixable.Count > 0)
+                    lines.Add("  直し方: 性能ファイル [Brake] の値("
+                              + string.Join("、", fixable.Select(k => $"{k} = {DcRepairPlan.Clean(pIni?.Value("Brake", k))}"))
+                              + ")を足す(応急修復で自動)");
+                var undecided = lacks.Except(fixable).ToList();
+                if (undecided.Count > 0)
+                    lines.Add("  直し方: " + string.Join("、", undecided) + " は値が決まらないため、手で足す必要があります");
+            }
+            return lines;
         }
 
         /// <summary>概要タブ・--dump に出す説明文。</summary>
