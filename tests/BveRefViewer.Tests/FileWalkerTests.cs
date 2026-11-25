@@ -67,6 +67,59 @@ namespace BveRefViewer.Tests
             Assert.Equal(5, FileWalker.EnumerateFileInfos(dir).Single(f => f.Name == "sized.txt").Length);
         }
 
+        /// <summary>ジャンクションを作る(管理者の権限は要らない)。</summary>
+        private static void Junction(string link, string target)
+        {
+            var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+            { CreateNoWindow = true, UseShellExecute = false, RedirectStandardOutput = true });
+            p.WaitForExit();
+            Assert.True(Directory.Exists(link), "ジャンクションを作れませんでした");
+        }
+
+        [Fact]
+        public void Junction_ToAncestor_IsNotFollowed()
+        {
+            if (!OnWindows) return;
+            // a\loop → 一番上のフォルダ: たどると輪になる
+            Junction(Path.Combine(dir, "a", "loop"), dir);
+            var names = FileWalker.EnumerateFiles(dir).Select(f => f.Substring(dir.Length + 1)).ToList();
+            Assert.Equal(6, names.Count); // 作ったファイルが1回ずつ
+            Assert.DoesNotContain(names, n => n.Contains("loop"));
+            Assert.Equal(names, FileWalker.EnumerateFileInfos(dir).Select(f => f.FullName.Substring(dir.Length + 1)).ToList());
+        }
+
+        [Fact]
+        public void Junction_LoopThroughAnotherLink_IsNotFollowed()
+        {
+            if (!OnWindows) return;
+            // c\shared → 外のフォルダ X(普通の共有の置き方。たどる)。X の中の back → 一番上のフォルダ(輪になる)
+            string x = dir + "-X";
+            Directory.CreateDirectory(x);
+            try
+            {
+                File.WriteAllText(Path.Combine(x, "x1.txt"), "");
+                Junction(Path.Combine(dir, "c", "shared"), x);
+                Junction(Path.Combine(x, "back"), dir);
+                var names = FileWalker.EnumerateFiles(dir).Select(Path.GetFileName).ToList();
+                Assert.Equal(7, names.Count);             // 6 個 + 共有のフォルダの x1.txt
+                Assert.Single(names, n => n == "x1.txt"); // ジャンクションの先の普通のファイルは、これまでどおり拾う
+            }
+            finally
+            {
+                try { Directory.Delete(Path.Combine(x, "back")); } catch (Exception) { }
+                try { Directory.Delete(x, true); } catch (Exception) { }
+            }
+        }
+
+        [Fact]
+        public void RealPath_ResolvesJunction()
+        {
+            if (!OnWindows) return;
+            string link = Path.Combine(dir, "b", "toA");
+            Junction(link, Path.Combine(dir, "a"));
+            Assert.Equal(Path.GetFullPath(Path.Combine(dir, "a")).TrimEnd('\\'), FileWalker.RealPath(link).TrimEnd('\\'), ignoreCase: true);
+        }
+
         [Fact]
         public void MissingFolder_YieldsNothing()
         {

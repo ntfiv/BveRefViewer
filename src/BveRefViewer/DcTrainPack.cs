@@ -1201,10 +1201,11 @@ namespace BveRefViewer
                 IEnumerable<string> files;
                 try
                 {
-                    files = Directory.GetFiles(dir, "*.txt").OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
-                        .Concat(Directory.GetFiles(dir, "*.txt", SearchOption.AllDirectories)
-                                         .Where(f => !string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase))
-                                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
+                    // 直下の設定を先に、サブフォルダの設定を後に(どちらも名前順)。たどるのは FileWalker(リンクの輪をたどらない)
+                    var all = FileWalker.EnumerateFiles(dir).Where(f => f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)).ToList();
+                    files = all.Where(f => string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase)).OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                        .Concat(all.Where(f => !string.Equals(Path.GetDirectoryName(f), dir, StringComparison.OrdinalIgnoreCase))
+                                   .OrderBy(f => f, StringComparer.OrdinalIgnoreCase))
                         .ToList();
                 }
                 catch (Exception) { continue; }
@@ -1301,7 +1302,7 @@ namespace BveRefViewer
                 string vdir = Path.Combine(p.Dir, "Vehicle");
                 if (!Directory.Exists(vdir)) continue;
                 List<string> files;
-                try { files = Directory.GetFiles(vdir, "Sound.txt", SearchOption.AllDirectories).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); }
+                try { files = FileWalker.EnumerateFiles(vdir).Where(f => Path.GetFileName(f).Equals("Sound.txt", StringComparison.OrdinalIgnoreCase)).OrderBy(f => f, StringComparer.OrdinalIgnoreCase).ToList(); }
                 catch (Exception) { continue; }
                 var ordered = files.Where(f => leaf != null && string.Equals(Path.GetFileName(Path.GetDirectoryName(f)), leaf, StringComparison.OrdinalIgnoreCase))
                                    .Concat(files.Where(f => leaf == null || !string.Equals(Path.GetFileName(Path.GetDirectoryName(f)), leaf, StringComparison.OrdinalIgnoreCase)));
