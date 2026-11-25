@@ -7,7 +7,6 @@ namespace BveRefViewer
 {
     /// <summary>
     /// 気動車車両パック最新版への直し方を表示する画面(ファイルは書き換えない)。
-    /// 直し方のとおりに書き換えると改造にあたるので、その注意を必ず表示する。
     /// </summary>
     internal sealed class DcFixGuideForm : Form
     {
@@ -31,22 +30,6 @@ namespace BveRefViewer
             ShowInTaskbar = false;
             CancelButton = btnClose;
 
-            // 注意書き(必ず表示する)
-            var noticeTitle = new Label
-            {
-                Dock = DockStyle.Top, AutoSize = false, Height = 26, Padding = new Padding(8, 6, 8, 0),
-                Font = new Font("Yu Gothic UI", 10.5F, FontStyle.Bold), ForeColor = Color.DarkRed,
-                Text = "⚠ 直し方のとおりに書き換えると改造にあたります。取り扱いに注意してください。",
-            };
-            var notice = new Label
-            {
-                Dock = DockStyle.Top, AutoSize = false, Height = 90, Padding = new Padding(8, 4, 8, 6),
-                Text = DcFixGuide.Notice,
-            };
-            var noticePanel = new Panel { Dock = DockStyle.Top, Height = 118, BackColor = Color.FromArgb(255, 238, 230) };
-            noticePanel.Controls.Add(notice);
-            noticePanel.Controls.Add(noticeTitle);
-
             txtPlan.Text = plan.Describe();
             txtPlan.Select(0, 0);
 
@@ -55,15 +38,13 @@ namespace BveRefViewer
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
             bottom.Controls.AddRange(new Control[] { btnCopy, btnClose });
-            // 注意書きも一緒にコピーする(どこかに貼って作業するときも、注意が離れないように)
             btnCopy.Click += (s, e) =>
             {
-                try { Clipboard.SetText(DcFixGuide.Notice + Environment.NewLine + Environment.NewLine + txtPlan.Text); } catch (Exception) { }
+                try { Clipboard.SetText(txtPlan.Text); } catch (Exception) { }
             };
 
             Controls.Add(txtPlan);
             if (convPanel != null) Controls.Add(convPanel);
-            Controls.Add(noticePanel);
             Controls.Add(bottom);
         }
 

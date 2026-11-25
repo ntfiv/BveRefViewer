@@ -864,14 +864,6 @@ namespace BveRefViewer
         private readonly List<DcFixStep> baseEdits = new List<DcFixStep>();
         private readonly List<string> baseManual = new List<string>();
 
-        /// <summary>直し方について必ず表示する注意(画面・コマンドライン出力の両方で使う)。</summary>
-        public const string Notice =
-            "この直し方のとおりに車両データを書き換えると、改造にあたります。\r\n" +
-            "・直した車両データを配布・再配布しないでください。\r\n" +
-            "・直した車両の画像・動画を SNS などに公開するときは、元の作者の規約を確認してください。\r\n" +
-            "・推定にもとづく直し方なので、作者の意図どおりに動くとは限りません。\r\n" +
-            "・書き換える前に、元のファイルを残しておいてください。";
-
         /// <summary>古いブレーキ DLL → 移す先の方式(この DLL が担っていた方式)。C3・C36・C55・C16 は編成の書き方に変わったので移さない。</summary>
         private static readonly Dictionary<string, string> OldDllSystem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {

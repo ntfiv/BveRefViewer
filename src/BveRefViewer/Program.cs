@@ -22,7 +22,7 @@ namespace BveRefViewer
                 return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0);
 
             // 「--dcguide 入力 出力.txt [--target 方式] [--ref 参考にする設定]」: 気動車車両パック最新版への直し方を書き出す
-            // (ファイルは書き換えない。注意書きは出力の先頭に必ず書く)。
+            // (ファイルは書き換えない)。
             // --target を付けると、古いブレーキ DLL の設定を移す先の方式をそれにする(画面で選び直すのと同じ)
             if (args.Length >= 3 && args[0] == "--dcguide")
             {
@@ -137,9 +137,6 @@ namespace BveRefViewer
                 plan.Rebuild();
             }
             var sb = new StringBuilder();
-            sb.AppendLine("⚠ 直し方のとおりに書き換えると改造にあたります。取り扱いに注意してください。");
-            sb.AppendLine(DcFixGuide.Notice);
-            sb.AppendLine();
             if (dc.Count == 0) sb.AppendLine("気動車車両パックを使う車両がありません。");
             else if (dc.All(v => v.LatestOk)) sb.AppendLine("すべての車両が最新版で読み込める見込みです。直す必要はありません。");
             else sb.Append(plan.Describe());
