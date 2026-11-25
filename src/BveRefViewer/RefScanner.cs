@@ -417,13 +417,20 @@ namespace BveRefViewer
                 return;
             }
 
-            BveTextFile text;
-            try { text = BveText.Read(node.FullPath, (int)limit); }
+            BveTextLines text;
+            try { text = BveText.OpenLines(node.FullPath, Token); }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 node.Warnings.Add("読み込めません: " + ex.Message);
                 return;
             }
+            using (text) ParseText(node, text, depth);
+        }
+
+        /// <summary>開いたテキストを、種類ごとの読み方で解析する。</summary>
+        private void ParseText(RefNode node, BveTextLines text, int depth)
+        {
             node.EncodingName = text.EncodingName;
             node.HeaderType = text.HeaderType;
             node.HeaderVersion = text.HeaderVersion;
@@ -461,7 +468,7 @@ namespace BveRefViewer
             node.HeaderVersion = h.HeaderVersion;
         }
 
-        private void ParseReferences(RefNode node, BveTextFile text, int depth)
+        private void ParseReferences(RefNode node, BveTextLines text, int depth)
         {
             string baseDir = Path.GetDirectoryName(node.FullPath);
             // プラグイン設定から参照されるファイルは、プラグインDLLのフォルダ基準でも探す
@@ -484,11 +491,13 @@ namespace BveRefViewer
             bool yaml =ext.Equals(".yml", StringComparison.OrdinalIgnoreCase) || ext.Equals(".yaml", StringComparison.OrdinalIgnoreCase);
 
             string section = null;
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in text.Lines)
             {
+                i++;
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
                 if (i == 0 && text.FirstLineIsHeader) continue;
-                string line = (yaml ? StripYamlComment(text.Lines[i]) : StripComment(text.Lines[i])).Trim();
+                string line = (yaml ? StripYamlComment(curLine) : StripComment(curLine)).Trim();
                 if (line.Length == 0) continue;
 
                 string key = null;
@@ -621,7 +630,7 @@ namespace BveRefViewer
         /// 「run」の引数は子プラグインのDLL、「copy」の1つ目の引数はコピー元(フォルダかファイル)として扱う。
         /// 「copy」のコピー先は実行時に作られることがあるので、存在確認はしない。
         /// </summary>
-        private void ParseOrganizerInstructions(RefNode node, BveTextFile text, string baseDir, string pluginDir, int depth)
+        private void ParseOrganizerInstructions(RefNode node, BveTextLines text, string baseDir, string pluginDir, int depth)
         {
             var commands = new List<List<(string arg, int line)>>();
             var sections = new List<string>();
@@ -629,11 +638,13 @@ namespace BveRefViewer
             int currentIndent = -1;
             string section = null;
 
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in text.Lines)
             {
+                i++;
 
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
-                string raw = StripYamlComment(text.Lines[i]);
+                string raw = StripYamlComment(curLine);
                 string t = raw.Trim();
                 if (t.Length == 0) continue;
                 int indent = raw.Length - raw.TrimStart().Length;
@@ -1005,7 +1016,7 @@ namespace BveRefViewer
         /// (実データで確認: 内房線の Maps\3793F\AddTrain_0.txt に書かれた 'AddTrain_Formation\～' は
         /// Maps\AddTrain_Formation にある。大和路線も同様)。
         /// </summary>
-        private void ParseMap(RefNode node, BveTextFile text, int depth)
+        private void ParseMap(RefNode node, BveTextLines text, int depth)
         {
             var top = node;
             while (top.Parent != null && top.Parent.Kind == FileKind.Route) top = top.Parent;
@@ -1048,7 +1059,7 @@ namespace BveRefViewer
                 }
             }
 
-            foreach (var (stmt, lineNo) in MapStatements(text))
+            foreach (var (stmt, lineNo) in MapStatements(text.Lines, text.FirstLineIsHeader))
             {
                 if ((++count & 1023) == 0) Token.ThrowIfCancellationRequested();
                 Match m;
@@ -1095,15 +1106,17 @@ namespace BveRefViewer
         /// ファイルを読む文には必ず引用符か変数があるので、どちらも無い文(距離程だけの文など)は返さない。
         /// 返す文は前後の空白を除いたもの、行番号は文の始まりの行(1始まり)。
         /// </summary>
-        internal static IEnumerable<(string stmt, int line)> MapStatements(BveTextFile text)
+        internal static IEnumerable<(string stmt, int line)> MapStatements(IEnumerable<string> lines, bool firstLineIsHeader)
         {
             var sb = new System.Text.StringBuilder();
             bool inQuote = false, interesting = false;
             int startLine = 0;
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in lines)
             {
-                if (i == 0 && text.FirstLineIsHeader) continue;
-                string line = text.Lines[i];
+                i++;
+                if (i == 0 && firstLineIsHeader) continue;
+                string line = curLine;
                 for (int c = 0; c < line.Length; c++)
                 {
                     char ch = line[c];
@@ -1268,15 +1281,17 @@ namespace BveRefViewer
         /// (無ければ「見つかりません」)。信号・停車場のリストはキーで他を参照するのが主なので、
         /// 拡張子の付いた値だけをパスとみなす。
         /// </summary>
-        private void ParseList(RefNode node, BveTextFile text, int depth)
+        private void ParseList(RefNode node, BveTextLines text, int depth)
         {
             string baseDir = Path.GetDirectoryName(node.FullPath);
             bool secondIsPath = node.Kind == FileKind.StructureList || node.Kind == FileKind.SoundList || node.Kind == FileKind.Sound3DList;
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in text.Lines)
             {
+                i++;
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
                 if (i == 0 && text.FirstLineIsHeader) continue;
-                string line = StripComment(text.Lines[i]).Trim();
+                string line = StripComment(curLine).Trim();
                 if (line.Length == 0) continue;
                 string[] cols = line.Split(',');
                 string key = cols[0].Trim();
@@ -1315,7 +1330,7 @@ namespace BveRefViewer
         /// そのマテリアルがどの面で使われているか(MeshMaterialList)は見ていない。使っていないマテリアルの
         /// 画像も拾うが、仕様とする(調べるには .x の構造を詳しく読む必要があり、重くなるため)。
         /// </summary>
-        internal static XTextureInfo ReadXTextures(string path)
+        internal static XTextureInfo ReadXTextures(string path, CancellationToken token = default)
         {
             var info = new XTextureInfo();
             try
@@ -1327,20 +1342,58 @@ namespace BveRefViewer
                 info.Format = magic.Substring(8, 4).Trim();
                 if (!info.Format.Equals("txt", StringComparison.OrdinalIgnoreCase)) { info.NotText = true; return info; }
 
-                var text = BveText.Read(path, 64 * 1024 * 1024);
-                // 「TextureFilename {」「"a.png";」「}」と複数行に分けて書かれることが多いので、全体をまとめて探す
-                string all = string.Join("\n", text.Lines);
+                // 「TextureFilename {」「"a.png";」「}」と複数行に分けて書かれることが多い。ファイル全体を1つの文字列にはせず、
+                // 1行ずつ読みながら、まだ書きかけの「TextureFilename」の所からだけを次の行とつないで探す(大きさの上限なしで最後まで読む)
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                int lineNo = 1, scanned = 0;
-                foreach (Match m in XTextureRegex.Matches(all))
+                string carry = null;   // 書きかけの「TextureFilename …」(行をまたいで続く分)
+                int carryLine = 0, lineNo = 0;
+                using (var text = BveText.OpenLines(path, token))
                 {
-                    // 見つかった位置までの改行を数えて行番号にする
-                    for (; scanned < m.Index; scanned++) if (all[scanned] == '\n') lineNo++;
-                    // Xファイルの文字列では「\\」が「\」を表す
-                    string p = m.Groups["path"].Value.Replace("\\\\", "\\").Trim();
-                    if (p.Length > 0 && seen.Add(p)) info.Textures.Add((p, lineNo));
+                    // 小さなファイルは、全体に正規表現をかけるほうが速い(メモリの上にあるので、大きさは問題にならない)
+                    string whole = text.WholeTextOrNull();
+                    if (whole != null)
+                    {
+                        int ln = 1, scanned = 0;
+                        foreach (Match m in XTextureRegex.Matches(whole))
+                        {
+                            for (; scanned < m.Index; scanned++) if (whole[scanned] == '\n') ln++; // 見つかった位置までの改行を数えて行番号にする
+                            string p = m.Groups["path"].Value.Replace("\\\\", "\\").Trim(); // Xファイルの文字列では「\\」が「\」を表す
+                            if (p.Length > 0 && seen.Add(p)) info.Textures.Add((p, ln));
+                        }
+                        return info;
+                    }
+                    foreach (string line in text.Lines)
+                    {
+                        lineNo++;
+                        string buf;
+                        int baseLine;
+                        if (carry != null) { buf = carry + "\n" + line; baseLine = carryLine; }
+                        else if (line.IndexOf(XTextureToken, StringComparison.OrdinalIgnoreCase) >= 0) { buf = line; baseLine = lineNo; }
+                        else continue;
+
+                        int consumed = 0;
+                        foreach (Match m in XTextureRegex.Matches(buf))
+                        {
+                            // Xファイルの文字列では「\\」が「\」を表す
+                            string p = m.Groups["path"].Value.Replace("\\\\", "\\").Trim();
+                            if (p.Length > 0 && seen.Add(p)) info.Textures.Add((p, baseLine + CountLf(buf, m.Index)));
+                            consumed = m.Index + m.Length;
+                        }
+                        carry = null;
+                        // 残りに、まだ続きを待っている「TextureFilename」があれば持ち越す(続きようが無いものは捨てる)
+                        for (int k = buf.IndexOf(XTextureToken, consumed, StringComparison.OrdinalIgnoreCase); k >= 0;
+                             k = buf.IndexOf(XTextureToken, k + 1, StringComparison.OrdinalIgnoreCase))
+                        {
+                            if (buf.Length - k > MaxXTextureCarry) continue;
+                            if (!XTexturePartialRegex.IsMatch(buf.Substring(k + XTextureToken.Length))) continue;
+                            carry = buf.Substring(k);
+                            carryLine = baseLine + CountLf(buf, k);
+                            break;
+                        }
+                    }
                 }
             }
+            catch (OperationCanceledException) { throw; }
             catch (Exception ex)
             {
                 info.Error = ex.Message;
@@ -1348,10 +1401,23 @@ namespace BveRefViewer
             return info;
         }
 
+        private const string XTextureToken = "TextureFilename";
+        /// <summary>行をまたいで持ち越す「TextureFilename …」の長さの上限(本物は数十文字。これを超えるものは続きようが無いとみなす)。</summary>
+        private const int MaxXTextureCarry = 64 * 1024;
+        /// <summary>「TextureFilename」の後ろが、XTextureRegex の書きかけ(まだ続けば当てはまる)か。</summary>
+        private static readonly Regex XTexturePartialRegex = new Regex(@"^\s*(\{\s*(""[^""]*)?)?$", RegexOptions.Compiled);
+
+        private static int CountLf(string s, int end)
+        {
+            int n = 0;
+            for (int i = 0; i < end; i++) if (s[i] == '\n') n++;
+            return n;
+        }
+
         private void ExpandXTextures(RefNode node, int depth)
         {
             if (AlreadyExpanded(node)) return;
-            var info = ReadXTextures(node.FullPath);
+            var info = ReadXTextures(node.FullPath, Token);
             if (info.Error != null) { node.Warnings.Add("Xファイルを読めません: " + info.Error); return; }
             if (info.NotText) { node.Note = $"{info.Format} 形式のためテクスチャは未確認"; return; }
             string dir = Path.GetDirectoryName(node.FullPath);
@@ -1477,14 +1543,16 @@ namespace BveRefViewer
         ///   &lt;Assembly Path="AtsExPlugins\CityOneman.dll" /&gt;
         /// パスはxmlのフォルダ基準。&lt;!-- --&gt; のコメントは読み飛ばす。
         /// </summary>
-        private void ParseAtsExPluginUsing(RefNode node, BveTextFile text, int depth)
+        private void ParseAtsExPluginUsing(RefNode node, BveTextLines text, int depth)
         {
             string baseDir = Path.GetDirectoryName(node.FullPath);
             bool inComment = false;
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in text.Lines)
             {
+                i++;
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
-                string line = StripXmlComment(text.Lines[i], ref inComment);
+                string line = StripXmlComment(curLine, ref inComment);
                 foreach (Match m in AtsExPathRegex.Matches(line))
                     AddReference(node, m.Groups["path"].Value, m.Groups["elem"].Value, null, i + 1,
                                  baseDir, null, true, depth);
@@ -1537,14 +1605,16 @@ namespace BveRefViewer
         /// PluginConverter.xml を読む。&lt;DLL&gt;&lt;Path&gt;Cast\CastPanelDx.dll&lt;/Path&gt;&lt;/DLL&gt; に書かれたDLLを
         /// ATSプラグインとしてたどる(パスはXMLのフォルダ基準)。&lt;!-- --&gt; のコメントは読み飛ばす。
         /// </summary>
-        private void ParsePluginConverterXml(RefNode node, BveTextFile text, int depth)
+        private void ParsePluginConverterXml(RefNode node, BveTextLines text, int depth)
         {
             string baseDir = Path.GetDirectoryName(node.FullPath);
             bool inComment = false;
-            for (int i = 0; i < text.Lines.Length; i++)
+            int i = -1;
+            foreach (string curLine in text.Lines)
             {
+                i++;
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
-                string line = StripXmlComment(text.Lines[i], ref inComment);
+                string line = StripXmlComment(curLine, ref inComment);
                 foreach (Match m in PluginConverterPathRegex.Matches(line))
                 {
                     string p = m.Groups["path"].Value;

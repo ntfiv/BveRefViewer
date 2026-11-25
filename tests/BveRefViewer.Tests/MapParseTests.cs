@@ -30,7 +30,7 @@ namespace BveRefViewer.Tests
         public void Statements_SpanLines_AndIgnoreComments()
         {
             var t = Text("BveTs Map 2.02\n# コメント 'x.txt';\nTrain['a'].Load(\n  'Train\\a.txt', 'L', 1);  // 後ろのコメント\n100;\n$v = 'a;b.txt';\n");
-            var stmts = RefScanner.MapStatements(t).ToList();
+            var stmts = RefScanner.MapStatements(t.Lines, t.FirstLineIsHeader).ToList();
             Assert.Equal(2, stmts.Count); // 距離程だけの「100;」とコメントは返さない
             Assert.StartsWith("Train['a'].Load(", stmts[0].stmt);
             Assert.Contains("'Train\\a.txt'", stmts[0].stmt);
