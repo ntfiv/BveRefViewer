@@ -183,7 +183,7 @@ namespace BveRefViewer
             EnableFileDrop(rtb);
             EnableFileDrop(imagePanel);
             EnableFileDrop(audioPanel);
-            FormClosed += (s, e) => { AudioPreview.Stop(); picture.Image?.Dispose(); };
+            FormClosed += (s, e) => { AudioPreview.Stop(); ClearPicture(); };
 
             lblStatus.Text = "シナリオファイルか車両ファイル(.txt)を開くか、このウインドウにドラッグ&ドロップしてください。";
             LoadRecent();
@@ -229,7 +229,7 @@ namespace BveRefViewer
             var btnPublish = new ToolStripButton("公開用にまとめる...", Glyph('', Color.FromArgb(160, 90, 0)));
             btnPublish.Click += (s, e) => { using (var f = new PublishForm(currentFile)) f.ShowDialog(this); };
             var btnExpandAll = new ToolStripButton("すべて展開", Glyph('\uE70D', Color.FromArgb(0, 102, 204)));
-            btnExpandAll.Click += (s, e) => { tree.BeginUpdate(); tree.ExpandAll(); tree.EndUpdate(); tree.SelectedNode?.EnsureVisible(); };
+            btnExpandAll.Click += (s, e) => { ExpandAllNodes(); tree.SelectedNode?.EnsureVisible(); };
             var btnCollapse = new ToolStripButton("折りたたむ", Glyph('\uE70E', Color.FromArgb(0, 102, 204)));
             btnProblems.Image = Glyph('\uE7BA', Color.FromArgb(220, 120, 0));
             btnTextures.Image = Glyph('\uE91B', Color.FromArgb(120, 60, 160));
@@ -338,6 +338,7 @@ namespace BveRefViewer
                 else if (e.Node?.Tag is SectionGroup g) ShowPreview(g.Owner, g.FirstLine);
             };
             tree.NodeMouseClick += (s, e) => { if (e.Button == MouseButtons.Right) tree.SelectedNode = e.Node; };
+            tree.BeforeExpand += (s, e) => PopulateChildren(e.Node); // 子は開くときに作る
             tree.ContextMenuStrip = BuildContextMenu();
 
             SetupRefList(vehicleList);
@@ -705,15 +706,27 @@ namespace BveRefViewer
             tree.BeginUpdate();
             tree.Nodes.Clear();
             treeNodeOf.Clear();
-            var tn = MakeTreeNode(root, btnProblems.Checked);
+            treeProblemsOnly = btnProblems.Checked;
+            if (root != null) RefNode.CountProblems(root); // 配下の問題の数を1回で数えておく(ノードごとにたどり直さない)
+            var tn = MakeTreeNode(root, treeProblemsOnly);
             if (tn != null) tree.Nodes.Add(tn);
             ExpandDefault();
             tree.EndUpdate();
         }
 
+        /// <summary>まだ子を作っていないノードに入れておく仮の子(開いたときに本当の子に置き換える)。</summary>
+        private static readonly object LazyChildren = new object();
+
+        /// <summary>いまのツリーを「問題のあるものだけ」で作ったか(あとから子を作るときに同じ絞り込みを使う)。</summary>
+        private bool treeProblemsOnly;
+
+        /// <summary>
+        /// ノード1つを作る。子は、ノードを開くとき(BeforeExpand)か、NodeFor で必要になったときに作る
+        /// (大きな路線で、何千もの見えないノードを最初に作らない・消さないため)。表示は以前と同じ。
+        /// </summary>
         private TreeNode MakeTreeNode(RefNode n, bool problemsOnly)
         {
-            if (problemsOnly && n.Parent != null && !n.DescendantsAndSelf().Any(d => d.HasProblem)) return null;
+            if (!IsShown(n, problemsOnly)) return null;
 
             var tn = new TreeNode(NodeText(n)) { Tag = n, ToolTipText = n.FullPath };
             if (!n.Exists) tn.ForeColor = Color.Red;
@@ -722,23 +735,39 @@ namespace BveRefViewer
             else if (n.Duplicate || n.Inferred) tn.ForeColor = Color.DimGray;
             if (n.External) tn.ToolTipText += IsInRoute(n) ? "\r\n(路線フォルダの外)" : "\r\n(車両フォルダの外)";
             treeNodeOf[n] = tn;
+            if (n.Children.Any(c => IsShown(c, problemsOnly))) tn.Nodes.Add(new TreeNode("…") { Tag = LazyChildren });
+            return tn;
+        }
+
+        /// <summary>ツリーに出すか(「問題のあるものだけ」なら、自分か配下に問題があるものだけ)。</summary>
+        private static bool IsShown(RefNode n, bool problemsOnly)
+            => !problemsOnly || n.Parent == null || n.HasProblem || n.ProblemsBelowOrCount() > 0;
+
+        /// <summary>まだ作っていない子を作る(仮の子があるときだけ)。</summary>
+        private void PopulateChildren(TreeNode tn)
+        {
+            if (tn.Nodes.Count != 1 || tn.Nodes[0].Tag != LazyChildren || !(tn.Tag is RefNode n)) return;
+            tn.Nodes.Clear();
+            bool problemsOnly = treeProblemsOnly;
 
             // セクションがあるファイルは、セクションごとにまとめる
             bool group = n.Kind != FileKind.Vehicle && n.Kind != FileKind.Scenario && n.Children.Any(c => c.Section != null);
+            var add = new List<TreeNode>();
             if (!group)
             {
                 foreach (var c in n.Children)
                 {
                     var ct = MakeTreeNode(c, problemsOnly);
-                    if (ct != null) tn.Nodes.Add(ct);
+                    if (ct != null) add.Add(ct);
                 }
-                return tn;
+                tn.Nodes.AddRange(add.ToArray());
+                return;
             }
 
             foreach (var c in n.Children.Where(c => c.Section == null))
             {
                 var ct = MakeTreeNode(c, problemsOnly);
-                if (ct != null) tn.Nodes.Add(ct);
+                if (ct != null) add.Add(ct);
             }
             foreach (var g in n.Children.Where(c => c.Section != null)
                                         .GroupBy(c => c.Section, StringComparer.OrdinalIgnoreCase))
@@ -752,9 +781,40 @@ namespace BveRefViewer
                     ForeColor = bad > 0 ? Color.Firebrick : Color.SteelBlue,
                 };
                 gt.Nodes.AddRange(items.ToArray());
-                tn.Nodes.Add(gt);
+                add.Add(gt);
             }
-            return tn;
+            tn.Nodes.AddRange(add.ToArray());
+        }
+
+        /// <summary>
+        /// すべて展開: 先にまだ作っていない子をすべて作ってから開く(開きながら1段ずつ作るより速い)。
+        /// </summary>
+        internal void ExpandAllNodes()
+        {
+            tree.BeginUpdate();
+            var stack = new Stack<TreeNode>();
+            foreach (TreeNode t in tree.Nodes) stack.Push(t);
+            while (stack.Count > 0)
+            {
+                var t = stack.Pop();
+                PopulateChildren(t);
+                foreach (TreeNode c in t.Nodes) stack.Push(c);
+            }
+            tree.ExpandAll();
+            tree.EndUpdate();
+        }
+
+        /// <summary>
+        /// RefNode のツリーのノード(まだ作っていなければ、親から順に子を作る)。ツリーに出さないもの(絞り込み)は null。
+        /// </summary>
+        private TreeNode NodeFor(RefNode n)
+        {
+            if (n == null) return null;
+            if (treeNodeOf.TryGetValue(n, out var tn)) return tn;
+            var parent = NodeFor(n.Parent);
+            if (parent == null) return null;
+            PopulateChildren(parent);
+            return treeNodeOf.TryGetValue(n, out tn) ? tn : null;
         }
 
         /// <summary>ツリー・ファイル出力で共通の、ノードの表示文字列。</summary>
@@ -774,7 +834,7 @@ namespace BveRefViewer
             if (n.Kind == FileKind.AtsPlugin && RefScanner.IsAtsExCaller(n.FullPath)) sb.Append("   (AtsEXの入口)");
             if (n.Duplicate) sb.Append("   (上で展開済み)");
 
-            int bad = n.Children.Count == 0 ? 0 : n.DescendantsAndSelf().Skip(1).Count(d => d.HasProblem);
+            int bad = n.Children.Count == 0 ? 0 : n.ProblemsBelowOrCount();
             if (bad > 0) sb.Append($"   (配下に問題 {bad} 件)");
             return sb.ToString();
         }
@@ -782,14 +842,18 @@ namespace BveRefViewer
         /// <summary>最初は「シナリオ・車両」の階層と、問題のあるノードまでを開いておく。</summary>
         private void ExpandDefault()
         {
-            foreach (var kv in treeNodeOf)
+            if (root == null) return;
+            foreach (var n in root.DescendantsAndSelf())
             {
-                var n = kv.Key;
-                if (n.Parent == null || n.Kind == FileKind.Scenario || RefScanner.IsLoadedVehicle(n))
-                    kv.Value.Expand();
+                bool top = n.Parent == null || n.Kind == FileKind.Scenario || RefScanner.IsLoadedVehicle(n);
                 // 路線の中の問題では自動で開かない(数が多くなりがちなので。問題数は路線ノードの表示で分かる)
-                if (n.HasProblem && !IsInRoute(n))
-                    for (var p = kv.Value.Parent; p != null; p = p.Parent) p.Expand();
+                bool problem = n.HasProblem && !IsInRoute(n);
+                if (!top && !problem) continue;
+                var tn = NodeFor(n); // 開くノードだけ、親から順に作る
+                if (tn == null) continue;
+                if (top) tn.Expand();
+                if (problem)
+                    for (var p = tn.Parent; p != null; p = p.Parent) p.Expand();
             }
             if (tree.Nodes.Count > 0) { tree.Nodes[0].EnsureVisible(); ScrollTreeLeft(); }
         }
@@ -823,7 +887,8 @@ namespace BveRefViewer
 
         private void SelectInTree(RefNode n)
         {
-            if (!treeNodeOf.TryGetValue(n, out var tn)) return;
+            var tn = NodeFor(n);
+            if (tn == null) return;
             tabs.SelectedIndex = 0;
             tree.SelectedNode = tn;
             tn.EnsureVisible();
@@ -1272,24 +1337,80 @@ namespace BveRefViewer
             rtb.SelectionBackColor = color;
         }
 
+        /// <summary>プレビューする画像ファイルの大きさの上限(これより大きいファイルは読み込まない)。</summary>
+        private const long MaxPreviewImageBytes = 256L * 1024 * 1024;
+        /// <summary>原寸のまま持つ画像の画素数の上限(4096×4096。これより大きい画像は縮小して持つ)。</summary>
+        private const long MaxFullImagePixels = 4096L * 4096;
+        /// <summary>縮小するときの長い辺。</summary>
+        private const int ShrunkImageSide = 4096;
+
+        /// <summary>表示中の画像が読んでいるメモリ(画像と一緒に捨てる。GDI+ は画像を使う間ストリームを開いたままにする必要がある)。</summary>
+        private MemoryStream pictureStream;
+
+        private void ClearPicture()
+        {
+            var img = picture.Image;
+            picture.Image = null;
+            img?.Dispose();
+            pictureStream?.Dispose();
+            pictureStream = null;
+        }
+
         private void ShowImage(RefNode n)
         {
-            picture.Image?.Dispose();
-            picture.Image = null;
+            ClearPicture();
             try
             {
-                // ファイルをロックしないよう、メモリに読み込んでから表示する
-                using (var ms = new MemoryStream(File.ReadAllBytes(n.FullPath)))
-                using (var img = Image.FromStream(ms))
+                long size = new FileInfo(n.FullPath).Length;
+                if (size > MaxPreviewImageBytes)
                 {
-                    picture.Image = new Bitmap(img);
-                    txtInfo.AppendText($"\r\n画像: {img.Width} × {img.Height} px   {img.PixelFormat}");
+                    ShowText($"画像ファイルが大きすぎるため({size / 1024.0 / 1024.0:F0} MB)プレビューしません。\r\n「既定のアプリで開く」で確認してください。", 0, null);
+                    return;
                 }
+                // ファイルをロックしないよう(ほかのアプリが書いている最中でも)、メモリに読み込んでから表示する
+                byte[] bytes;
+                using (var fs = new FileStream(n.FullPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    bytes = new byte[fs.Length];
+                    int read = 0;
+                    while (read < bytes.Length) { int k = fs.Read(bytes, read, bytes.Length - read); if (k <= 0) break; read += k; }
+                }
+                var ms = new MemoryStream(bytes, false);
+                // 中身の検証を後回しにして、まず幅・高さだけを知る(大きな画像を原寸で展開する前に判断するため)
+                var img = Image.FromStream(ms, false, false);
+                long pixels = (long)img.Width * img.Height;
+                string info = $"\r\n画像: {img.Width} × {img.Height} px   {img.PixelFormat}";
+                if (pixels > MaxFullImagePixels)
+                {
+                    // 大きな画像は縮小して持つ(原寸の画素を持ち続けない)。元の画像とメモリはすぐ捨てる
+                    double k = (double)ShrunkImageSide / Math.Max(img.Width, img.Height);
+                    var small = new Bitmap(Math.Max(1, (int)(img.Width * k)), Math.Max(1, (int)(img.Height * k)));
+                    using (var g = Graphics.FromImage(small))
+                    {
+                        g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBilinear; // 確認用なので速さを優先
+                        g.DrawImage(img, 0, 0, small.Width, small.Height);
+                    }
+                    img.Dispose();
+                    ms.Dispose();
+                    picture.Image = small;
+                    info += $"   (大きいため {small.Width} × {small.Height} に縮小して表示。原寸は「既定のアプリで開く」で)";
+                }
+                else
+                {
+                    // 原寸のまま。画像の写しは作らず、読み込んだメモリと一緒に持つ(切り替えたときに一緒に捨てる)。
+                    // 大きさを調べたときは中身の展開を後回しにしたので、表示のたびに展開し直さないよう、ここで普通に読み直す
+                    img.Dispose();
+                    ms.Position = 0;
+                    picture.Image = Image.FromStream(ms);
+                    pictureStream = ms;
+                }
+                txtInfo.AppendText(info);
                 ApplyImageMode();
                 ShowContent(imagePanel);
             }
             catch (Exception)
             {
+                ClearPicture();
                 ShowText("この画像形式はプレビューできません(" + Path.GetExtension(n.FullPath) + ")。\r\n「既定のアプリで開く」で確認してください。", 0, null);
             }
         }
@@ -1401,7 +1522,8 @@ namespace BveRefViewer
         {
             if (selected?.Parent == null || selected.Line <= 0) return;
             var target = selected;
-            if (treeNodeOf.TryGetValue(target.Parent, out var tn))
+            var tn = NodeFor(target.Parent);
+            if (tn != null)
             {
                 tabs.SelectedIndex = 0;
                 tree.SelectedNode = tn; // AfterSelectで親のプレビューが出るので、その後で行を強調し直す

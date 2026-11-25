@@ -103,6 +103,46 @@ namespace BveRefViewer
 
         public bool HasProblem => !Exists || Warnings.Count > 0;
 
+        /// <summary>
+        /// 配下(自分を除く)の問題のあるノードの数。CountProblems で数えたあとだけ使える(数えていなければ -1)。
+        /// ツリーを作るときにノードごとに配下をたどり直さないため(深いツリーで同じ部分を何度もたどらない)。
+        /// </summary>
+        public int ProblemsBelow = -1;
+
+        /// <summary>
+        /// root 以下のすべてのノードの ProblemsBelow を、1回の後ろからの走査(子 → 親)で数える。
+        /// 警告を足したあと(気動車パックの照合など)に、ツリーを作る直前に呼ぶ。深いツリーでも再帰しない。
+        /// </summary>
+        public static void CountProblems(RefNode root)
+        {
+            // 親より子が後に並ぶ順(行きがけ順)に集め、後ろから数えると、子を数え終えてから親を数えることになる
+            var order = new List<RefNode>();
+            var stack = new Stack<RefNode>();
+            stack.Push(root);
+            while (stack.Count > 0)
+            {
+                var n = stack.Pop();
+                order.Add(n);
+                foreach (var c in n.Children) stack.Push(c);
+            }
+            for (int i = order.Count - 1; i >= 0; i--)
+            {
+                var n = order[i];
+                int sum = 0;
+                foreach (var c in n.Children) sum += (c.HasProblem ? 1 : 0) + c.ProblemsBelow;
+                n.ProblemsBelow = sum;
+            }
+        }
+
+        /// <summary>配下の問題の数(数えてあればそれを使い、無ければたどって数える)。</summary>
+        public int ProblemsBelowOrCount()
+        {
+            if (ProblemsBelow >= 0) return ProblemsBelow;
+            int n = 0;
+            foreach (var d in DescendantsAndSelf()) if (d != this && d.HasProblem) n++;
+            return n;
+        }
+
         public RefNode AddChild(RefNode child)
         {
             child.Parent = this;

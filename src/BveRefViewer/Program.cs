@@ -113,6 +113,7 @@ namespace BveRefViewer
             var scanner = new RefScanner { CheckTextures = textures };
             var root = scanner.ScanRoot(input);
             var dc = DcPackAnalysis.Run(root); // 気動車車両パックの照合(車両に警告を付けるので、ツリーを書き出す前に)
+            RefNode.CountProblems(root);       // 配下の問題の数(警告を付け終えてから数える)
             var sb = new StringBuilder();
             void Write(RefNode n, int depth)
             {
