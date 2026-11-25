@@ -54,10 +54,10 @@ namespace BveRefViewer
             BackColor = SystemColors.Window, BorderStyle = BorderStyle.None,
         };
         private readonly ListView libList = NewListView();
-        // 気動車車両パック最新版への応急修復(最新版で読み込めない車両があるときだけ出す)
-        private readonly Button btnDcRepair = new Button
+        // 気動車車両パック最新版への直し方(最新版で読み込めない車両があるときだけ出す。ファイルは書き換えない)
+        private readonly Button btnDcFixGuide = new Button
         {
-            Text = "気動車車両パック最新版への応急修復...(改造にあたります)",
+            Text = "気動車車両パック最新版への直し方を見る...",
             Dock = DockStyle.Top, Height = 30, Visible = false, BackColor = Color.FromArgb(255, 238, 230),
         };
         private List<DcPackVehicle> dcVehicles;
@@ -318,10 +318,10 @@ namespace BveRefViewer
             };
             txtSummary.Font = new Font("MS Gothic", 10F);
             tabSummary.Controls.Add(txtSummary);
-            tabSummary.Controls.Add(btnDcRepair);
+            tabSummary.Controls.Add(btnDcFixGuide);
             tabSummary.Controls.Add(libNote);
             tabSummary.Controls.Add(libList);
-            btnDcRepair.Click += (s, e) => ShowDcRepair();
+            btnDcFixGuide.Click += (s, e) => ShowDcFixGuide();
 
             tabs.TabPages.AddRange(new[] { tabTree, tabSummary, tabVehicleList, tabRouteList, tabUnref });
             split.Panel1.Controls.Add(tabs);
@@ -572,8 +572,8 @@ namespace BveRefViewer
             bool libMissing = sum.Libraries.Any(l => l.Known && l.Missing > 0);
             bool dcBad = sum.DcVehicles.Any(v => !v.Installed.Ok);
             lblSummary.ForeColor = libMissing || dcBad ? Color.Firebrick : SystemColors.ControlText;
-            // 気動車パックの最新版で読み込めない車両があるときだけ、応急修復のボタンを出す
-            btnDcRepair.Visible = sum.DcVehicles.Any(v => !v.LatestOk);
+            // 気動車パックの最新版で読み込めない車両があるときだけ、直し方のボタンを出す
+            btnDcFixGuide.Visible = sum.DcVehicles.Any(v => !v.LatestOk);
             txtSummary.Text = sum.Report(); // AppendLine で作るので、改行はそのままテキストボックスで使える
             txtSummary.Select(0, 0); // 全体が選択された状態で表示されないように
 
@@ -595,23 +595,19 @@ namespace BveRefViewer
             libList.EndUpdate();
         }
 
-        /// <summary>気動車車両パック最新版への応急修復の画面を開く。書き換えたら読み込み直す。</summary>
-        private void ShowDcRepair()
+        /// <summary>気動車車両パック最新版への直し方の画面を開く(表示だけ)。</summary>
+        private void ShowDcFixGuide()
         {
             if (dcVehicles == null || IsLoading) return;
-            var plan = DcRepairPlan.Build(dcVehicles);
-            using (var f = new DcRepairForm(plan))
-            {
+            using (var f = new DcFixGuideForm(DcFixGuide.Build(dcVehicles)))
                 f.ShowDialog(this);
-                if (f.Applied && currentFile != null) LoadFile(currentFile);
-            }
         }
 
-        /// <summary>表示確認用(--shot): 応急修復の画面を開いて撮る。</summary>
-        internal void ShowDcRepairForTest(string pngPath)
+        /// <summary>表示確認用(--shot): 直し方の画面を開いて撮る。</summary>
+        internal void ShowDcFixGuideForTest(string pngPath)
         {
             if (dcVehicles == null) return;
-            using (var f = new DcRepairForm(DcRepairPlan.Build(dcVehicles)))
+            using (var f = new DcFixGuideForm(DcFixGuide.Build(dcVehicles)))
             {
                 f.Shown += (s, e) =>
                 {

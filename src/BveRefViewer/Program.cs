@@ -21,14 +21,14 @@ namespace BveRefViewer
             if (args.Length >= 3 && args[0] == "--dump")
                 return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0);
 
-            // 「--dcrepair 入力 出力.txt [--target 方式] [--apply]」: 気動車車両パック最新版への応急修復の計画を書き出す。
-            // --target を付けると、古いブレーキ DLL の設定を移す先の方式をそれにする(画面で選び直すのと同じ)。
-            // --apply を付けると書き換えも行う(確認用。注意書きは出力の先頭に必ず書く)
-            if (args.Length >= 3 && args[0] == "--dcrepair")
+            // 「--dcguide 入力 出力.txt [--target 方式] [--ref 参考にする設定]」: 気動車車両パック最新版への直し方を書き出す
+            // (ファイルは書き換えない。注意書きは出力の先頭に必ず書く)。
+            // --target を付けると、古いブレーキ DLL の設定を移す先の方式をそれにする(画面で選び直すのと同じ)
+            if (args.Length >= 3 && args[0] == "--dcguide")
             {
                 int ti = Array.IndexOf(args, "--target");
                 int ri = Array.IndexOf(args, "--ref");
-                return DcRepair(args[1], args[2], Array.IndexOf(args, "--apply") >= 0,
+                return DcGuide(args[1], args[2],
                                 ti >= 0 && ti + 1 < args.Length ? args[ti + 1].ToUpperInvariant() : null,
                                 ri >= 0 && ri + 1 < args.Length ? args[ri + 1] : null);
             }
@@ -79,7 +79,7 @@ namespace BveRefViewer
                         if (action == "summary") form.ShowSummaryTabForTest();
                         if (action != null && action.StartsWith("tab") && int.TryParse(action.Substring(3), out int tabNo)) form.ShowTabForTest(tabNo);
                         Application.DoEvents();
-                        if (action == "dcrepair") form.ShowDcRepairForTest(args[2]); // 応急修復の画面を撮る(書き換えはしない)
+                        if (action == "dcguide") form.ShowDcFixGuideForTest(args[2]); // 直し方の画面を撮る
                         else form.SaveScreenshot(args[2]);
                         form.Close();
                     };
@@ -121,11 +121,11 @@ namespace BveRefViewer
             return 0;
         }
 
-        private static int DcRepair(string input, string output, bool apply, string target, string reference)
+        private static int DcGuide(string input, string output, string target, string reference)
         {
             var root = new RefScanner().ScanRoot(input);
             var dc = DcPackAnalysis.Run(root);
-            var plan = DcRepairPlan.Build(dc);
+            var plan = DcFixGuide.Build(dc);
             if ((target != null || reference != null) && plan.Conversions.Count > 0)
             {
                 var refIni = reference != null ? IniFile.Load(Path.GetFullPath(reference)) : null;
@@ -137,18 +137,12 @@ namespace BveRefViewer
                 plan.Rebuild();
             }
             var sb = new StringBuilder();
-            sb.AppendLine("⚠ この機能の利用は改造にあたります。取り扱いに注意してください。");
-            sb.AppendLine(DcRepairPlan.Notice);
+            sb.AppendLine("⚠ 直し方のとおりに書き換えると改造にあたります。取り扱いに注意してください。");
+            sb.AppendLine(DcFixGuide.Notice);
             sb.AppendLine();
             if (dc.Count == 0) sb.AppendLine("気動車車両パックを使う車両がありません。");
             else if (dc.All(v => v.LatestOk)) sb.AppendLine("すべての車両が最新版で読み込める見込みです。直す必要はありません。");
             else sb.Append(plan.Describe());
-            if (apply && plan.HasWork)
-            {
-                sb.AppendLine();
-                sb.AppendLine("■ 修復の結果");
-                foreach (var l in plan.Apply()) sb.AppendLine("  " + l);
-            }
             File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
             return 0;
         }

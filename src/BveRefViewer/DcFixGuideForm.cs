@@ -6,31 +6,24 @@ using System.Windows.Forms;
 namespace BveRefViewer
 {
     /// <summary>
-    /// 気動車車両パック最新版への応急修復の画面。改造にあたることの注意を必ず表示し、
-    /// 「理解しました」にチェックしたときだけ書き換えられるようにする。
+    /// 気動車車両パック最新版への直し方を表示する画面(ファイルは書き換えない)。
+    /// 直し方のとおりに書き換えると改造にあたるので、その注意を必ず表示する。
     /// </summary>
-    internal sealed class DcRepairForm : Form
+    internal sealed class DcFixGuideForm : Form
     {
-        private readonly DcRepairPlan plan;
+        private readonly DcFixGuide plan;
         private readonly TextBox txtPlan = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
             BackColor = SystemColors.Window, Font = new Font("MS Gothic", 10F),
         };
-        private readonly CheckBox chkAgree = new CheckBox
-        {
-            Text = "上の注意を理解したうえで、ファイルを書き換えます", AutoSize = true, Margin = new Padding(3, 8, 12, 3),
-        };
-        private readonly Button btnApply = new Button { Text = "修復する", AutoSize = true, Enabled = false };
+        private readonly Button btnCopy = new Button { Text = "直し方をコピー", AutoSize = true };
         private readonly Button btnClose = new Button { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.Cancel };
 
-        /// <summary>書き換えを行ったか(行ったら、呼び出し元で読み込み直す)。</summary>
-        public bool Applied { get; private set; }
-
-        public DcRepairForm(DcRepairPlan plan)
+        public DcFixGuideForm(DcFixGuide plan)
         {
             this.plan = plan;
-            Text = "気動車車両パック最新版への応急修復";
+            Text = "気動車車両パック最新版への直し方";
             Size = new Size(980, 700);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Yu Gothic UI", 9F);
@@ -43,12 +36,12 @@ namespace BveRefViewer
             {
                 Dock = DockStyle.Top, AutoSize = false, Height = 26, Padding = new Padding(8, 6, 8, 0),
                 Font = new Font("Yu Gothic UI", 10.5F, FontStyle.Bold), ForeColor = Color.DarkRed,
-                Text = "⚠ この機能の利用は改造にあたります。取り扱いに注意してください。",
+                Text = "⚠ 直し方のとおりに書き換えると改造にあたります。取り扱いに注意してください。",
             };
             var notice = new Label
             {
                 Dock = DockStyle.Top, AutoSize = false, Height = 90, Padding = new Padding(8, 4, 8, 6),
-                Text = DcRepairPlan.Notice,
+                Text = DcFixGuide.Notice,
             };
             var noticePanel = new Panel { Dock = DockStyle.Top, Height = 118, BackColor = Color.FromArgb(255, 238, 230) };
             noticePanel.Controls.Add(notice);
@@ -61,14 +54,12 @@ namespace BveRefViewer
             var convPanel = BuildConversionPanel();
 
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), FlowDirection = FlowDirection.LeftToRight };
-            bottom.Controls.AddRange(new Control[] { chkAgree, btnApply, btnClose });
-            if (!plan.HasWork)
+            bottom.Controls.AddRange(new Control[] { btnCopy, btnClose });
+            // 注意書きも一緒にコピーする(どこかに貼って作業するときも、注意が離れないように)
+            btnCopy.Click += (s, e) =>
             {
-                chkAgree.Enabled = false;
-                chkAgree.Text = "自動で直せる項目はありません";
-            }
-            chkAgree.CheckedChanged += (s, e) => btnApply.Enabled = chkAgree.Checked && plan.HasWork && !Applied;
-            btnApply.Click += (s, e) => Apply();
+                try { Clipboard.SetText(DcFixGuide.Notice + Environment.NewLine + Environment.NewLine + txtPlan.Text); } catch (Exception) { }
+            };
 
             Controls.Add(txtPlan);
             if (convPanel != null) Controls.Add(convPanel);
@@ -106,7 +97,7 @@ namespace BveRefViewer
                 var evidence = new Label { Text = "推定: " + conv.Inferred + "(" + conv.Evidence + ")", AutoSize = true, Anchor = AnchorStyles.Left, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
                 combo.SelectedIndexChanged += (s, e) =>
                 {
-                    if (Applied || !(combo.SelectedItem is string t)) return;
+                    if (!(combo.SelectedItem is string t)) return;
                     conv.Target = t;
                     RefreshPlan(conv);
                 };
@@ -125,12 +116,11 @@ namespace BveRefViewer
                     refLabel.Text = conv.Reference == null
                         ? "値を借りる設定: パック同梱の同じ方式の設定(足りない必須の項目だけ)"
                         : "値を借りる設定: " + conv.Reference.Path + "(項目をまとめて移す)";
-                    btnRefClear.Enabled = conv.Reference != null && !Applied;
+                    btnRefClear.Enabled = conv.Reference != null;
                 }
                 ShowRef();
                 btnRef.Click += (s, e) =>
                 {
-                    if (Applied) return;
                     using (var dlg = new OpenFileDialog
                     {
                         Title = "参考にする設定(新しい形の [AutomaticBrakeSystem.dll] が書かれたファイル)を選ぶ",
@@ -170,34 +160,12 @@ namespace BveRefViewer
             return panel;
         }
 
-        /// <summary>移す先・参考の設定を変えたら、書き換えの内容を作り直して表示する。</summary>
+        /// <summary>移す先・参考の設定を変えたら、直し方を作り直して表示する。</summary>
         private void RefreshPlan(DcConversion changed)
         {
             plan.Rebuild();
             txtPlan.Text = plan.Describe();
             txtPlan.Select(0, 0);
-            btnApply.Enabled = chkAgree.Checked && plan.HasWork && !Applied;
-        }
-
-        private void Apply()
-        {
-            Cursor = Cursors.WaitCursor;
-            try
-            {
-                var log = plan.Apply();
-                Applied = true;
-                txtPlan.Text = "■ 修復の結果\r\n" + string.Join("\r\n", log) + "\r\n\r\n"
-                               + "閉じると読み込み直します。BVE で動きを確かめてください。\r\n"
-                               + "元に戻すときは「元のファイル」を元の名前に戻します。\r\n\r\n"
-                               + DcRepairPlan.Notice;
-                btnApply.Enabled = false;
-                chkAgree.Enabled = false;
-                btnClose.DialogResult = DialogResult.OK;
-            }
-            finally
-            {
-                Cursor = Cursors.Default;
-            }
         }
     }
 }

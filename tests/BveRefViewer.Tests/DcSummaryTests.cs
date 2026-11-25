@@ -73,7 +73,7 @@ namespace BveRefViewer.Tests
             Assert.Contains("今のパック ○ / 最新版 ×", report);
             Assert.Contains("ブレーキ: SystemType = C26", report);
             Assert.Contains("bf1717a(2024-09-30) から必須の項目が無い: PistonArea、ShoeFriction", report);
-            Assert.Contains("直し方: 性能ファイル [Brake] の値(PistonArea = 0.635、ShoeFriction = 0.32, 0.01, 0.05)を足す(応急修復で自動)", report);
+            Assert.Contains("直し方: 性能ファイル [Brake] の値(PistonArea = 0.635、ShoeFriction = 0.32, 0.01, 0.05)を足す", report);
             Assert.Contains("使える版: ", report);
             Assert.Contains("入っているパック: /x/BveDcTrainPack-master → 最新版 a82a7b2(2025-07-07)", report);
         }

@@ -339,8 +339,8 @@ namespace BveRefViewer
             sb.AppendLine("  ※ 参照しているファイルとブレーキの設定から推定。");
             if (DcVehicles.Any(v => !v.LatestOk))
             {
-                var plan = DcRepairPlan.Build(DcVehicles);
-                sb.AppendLine($"  応急修復: 自動 {plan.Edits.Count} 件、手で直す {plan.Manual.Count} 件(上のボタンで確認)");
+                var plan = DcFixGuide.Build(DcVehicles);
+                sb.AppendLine($"  最新版への直し方: 書き換える行 {plan.Edits.Count} か所、値を決めて直す項目 {plan.Manual.Count} 件(上のボタンで表示)");
             }
         }
 
@@ -367,7 +367,7 @@ namespace BveRefViewer
             var lines = new List<string>();
             var latestBrake = data.BrakeAt(data.Latest.Index);
             if (latestBrake == null) return lines;
-            // 直し方の値の出所(車両の性能ファイルの [Brake])。応急修復の計画と同じ取り方をする
+            // 直し方の値の出所(車両の性能ファイルの [Brake])。直し方の画面と同じ取り方をする
             var brakeParams = v.Vehicle.Children.FirstOrDefault(c => c.Kind == FileKind.Parameters && c.Exists);
             var pIni = brakeParams != null ? IniFile.Load(brakeParams.FullPath) : null;
             foreach (var b in v.Brakes.Where(x => x.Kind == "SystemType"))
@@ -378,14 +378,14 @@ namespace BveRefViewer
                 if (lacks.Count == 0) continue;
                 foreach (var g in lacks.GroupBy(k => data.RequiredSince(b.Value, k) ?? "以前から"))
                     lines.Add($"{g.Key} から必須の項目が無い: {string.Join("、", g)}({b.Kind} = {b.Value}、{Path.GetFileName(b.File)})");
-                var fixable = lacks.Where(k => (k == "PistonArea" || k == "ShoeFriction") && DcRepairPlan.Clean(pIni?.Value("Brake", k)) != null).ToList();
+                var fixable = lacks.Where(k => (k == "PistonArea" || k == "ShoeFriction") && DcFixGuide.Clean(pIni?.Value("Brake", k)) != null).ToList();
                 if (fixable.Count > 0)
                     lines.Add("  直し方: 性能ファイル [Brake] の値("
-                              + string.Join("、", fixable.Select(k => $"{k} = {DcRepairPlan.Clean(pIni?.Value("Brake", k))}"))
-                              + ")を足す(応急修復で自動)");
+                              + string.Join("、", fixable.Select(k => $"{k} = {DcFixGuide.Clean(pIni?.Value("Brake", k))}"))
+                              + ")を足す");
                 var undecided = lacks.Except(fixable).ToList();
                 if (undecided.Count > 0)
-                    lines.Add("  直し方: " + string.Join("、", undecided) + " は値が決まらないため、手で足す必要があります");
+                    lines.Add("  直し方: " + string.Join("、", undecided) + " は車両に合わせて値を決めて足す(パック同梱の同じ方式の設定が参考になります)");
             }
             return lines;
         }

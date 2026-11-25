@@ -4,7 +4,7 @@
     BveRefViewer のコア(画面を持たない部分)のテスト。
     本体は .NET Framework 4.8 の WinForms アプリで、テストをそのまま参照すると Windows でしか動かないため、
     コアのソースファイルをリンクしてテスト側(.NET 8)に取り込む形にしている。コピーではなく同じファイルなので、
-    本体のソースを直せばテスト対象もそのまま変わる。画面のファイル(MainForm / Program / DcRepairForm /
+    本体のソースを直せばテスト対象もそのまま変わる。画面のファイル(MainForm / Program / DcFixGuideForm /
     AudioPreview)はコアから参照されていないことを確認したうえで除いている。
 
     実行: dotnet test   (Visual Studio のテスト エクスプローラーでもそのまま出る)

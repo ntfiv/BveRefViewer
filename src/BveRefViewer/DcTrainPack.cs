@@ -614,7 +614,7 @@ namespace BveRefViewer
                 // AutomaticBrakeSystem.dll なのに、運転台の圧力計が古いブレーキ DLL の ats101〜104 を読んでいる
                 if (dv.Brakes.Any(b => b.Kind == "SystemType") && dv.OldBrakes.Count == 0)
                 {
-                    var pe = DcRepairPlan.PanelEdits(dv);
+                    var pe = DcFixGuide.PanelEdits(dv);
                     if (pe.Count > 0)
                         dv.Notes.Add($"運転台の圧力計が {string.Join("・", pe.Select(e => Regex.Match(e.Description, @"ats10\d").Value).Distinct())} を読んでいます。" +
                                      "AutomaticBrakeSystem.dll はここに圧力を書かないので、針が正しく動きません(mr・er・bp・bc に書き換える。ats101=er、102=mr、103=bp、104=bc)");
@@ -790,11 +790,11 @@ namespace BveRefViewer
     }
 
     // =====================================================================
-    // 最新版への応急修復
+    // 最新版への直し方(表示だけ。ファイルは書き換えない)
     // =====================================================================
 
     /// <summary>ファイルへの書き換え1つ。</summary>
-    internal sealed class DcRepairEdit
+    internal sealed class DcFixStep
     {
         public string File;
         /// <summary>対象の行(1始まり)。Insert はこの行の後ろに足す。</summary>
@@ -848,26 +848,29 @@ namespace BveRefViewer
         public string Title => $"{Path.GetFileName(Vehicle.Vehicle.FullPath)} の [{Old.Section}]({Path.GetFileName(Old.File)})";
     }
 
-    /// <summary>修復の計画: 自動で直せるものと、手で直す必要があるもの。</summary>
-    internal sealed class DcRepairPlan
+    /// <summary>
+    /// 最新版に合わせるための直し方: 書き換える行が決まるもの(書き換える前と後の行を示す)と、
+    /// 値を車両に合わせて決める必要があるもの。ファイルは書き換えず、利用者が自分で直すための案内だけを作る。
+    /// </summary>
+    internal sealed class DcFixGuide
     {
-        public readonly List<DcRepairEdit> Edits = new List<DcRepairEdit>();
+        public readonly List<DcFixStep> Edits = new List<DcFixStep>();
         public readonly List<string> Manual = new List<string>();
         public readonly List<string> Cautions = new List<string>();
         public readonly List<DcConversion> Conversions = new List<DcConversion>();
         public bool HasWork => Edits.Count > 0;
 
         // 移行以外の書き換え・案内(移す先の方式を選び直したときは、移行の分だけ作り直す)
-        private readonly List<DcRepairEdit> baseEdits = new List<DcRepairEdit>();
+        private readonly List<DcFixStep> baseEdits = new List<DcFixStep>();
         private readonly List<string> baseManual = new List<string>();
 
-        /// <summary>修復について必ず表示する注意(画面・コマンドライン出力の両方で使う)。</summary>
+        /// <summary>直し方について必ず表示する注意(画面・コマンドライン出力の両方で使う)。</summary>
         public const string Notice =
-            "車両データのファイルを書き換えます(改造にあたります)。\r\n" +
-            "・修復した車両データを配布・再配布しないでください。\r\n" +
-            "・修復した車両の画像・動画を SNS などに公開するときは、元の作者の規約を確認してください。\r\n" +
-            "・応急的な修復なので、作者の意図どおりに動くとは限りません。\r\n" +
-            "・元のファイルは「元の名前.bak_日時」として残します。";
+            "この直し方のとおりに車両データを書き換えると、改造にあたります。\r\n" +
+            "・直した車両データを配布・再配布しないでください。\r\n" +
+            "・直した車両の画像・動画を SNS などに公開するときは、元の作者の規約を確認してください。\r\n" +
+            "・推定にもとづく直し方なので、作者の意図どおりに動くとは限りません。\r\n" +
+            "・書き換える前に、元のファイルを残しておいてください。";
 
         /// <summary>古いブレーキ DLL → 移す先の方式(この DLL が担っていた方式)。C3・C36・C55・C16 は編成の書き方に変わったので移さない。</summary>
         private static readonly Dictionary<string, string> OldDllSystem = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -883,9 +886,9 @@ namespace BveRefViewer
                 ? m.Groups["dll"].Value.ToLowerInvariant() : null;
         }
 
-        public static DcRepairPlan Build(List<DcPackVehicle> vehicles)
+        public static DcFixGuide Build(List<DcPackVehicle> vehicles)
         {
-            var plan = new DcRepairPlan();
+            var plan = new DcFixGuide();
             var data = DcPackData.Instance;
             if (data == null) return plan;
             var doneKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -908,7 +911,7 @@ namespace BveRefViewer
                     if (!OldDllSystem.TryGetValue(ob.Dll, out var system)) continue; // 編成の書き方に変わったもの(案内だけ)
                     if (ob.HasNewSection)
                     {
-                        plan.baseManual.Add($"{name}: {Path.GetFileName(ob.File)} には [{ob.Section}] と [AutomaticBrakeSystem.dll] の両方があるため、自動では移しません");
+                        plan.baseManual.Add($"{name}: {Path.GetFileName(ob.File)} には [{ob.Section}] と [AutomaticBrakeSystem.dll] の両方があります。どちらを使うかを決めて、片方にまとめてください");
                         continue;
                     }
                     converting.Add(ob.Dll);
@@ -934,7 +937,7 @@ namespace BveRefViewer
                         foreach (var r in v.Refs.Where(x => x.Rel.Equals(rel, StringComparison.OrdinalIgnoreCase) && x.SourceLine > 0))
                         {
                             if (!doneRefs.Add(r.SourceFile + "\n" + r.SourceLine)) continue;
-                            plan.baseEdits.Add(new DcRepairEdit
+                            plan.baseEdits.Add(new DcFixStep
                             {
                                 File = r.SourceFile, Line = r.SourceLine, Find = Regex.Escape(oldName), Replace = newName,
                                 Description = $"{oldName} → {newName}({rename.note})",
@@ -983,8 +986,8 @@ namespace BveRefViewer
                         if (doneKeys.Add(b.File + "\n" + k)) lines.Add($"{k} = {val}");
                     }
                     if (lines.Count == 0 || insertAfter == 0) continue;
-                    lines.Insert(0, $"; 気動車車両パック最新版に合わせて BveRefViewer の応急修復で追加({DateTime.Now:yyyy-MM-dd})。値は性能ファイル {Path.GetFileName(brakeParams.FullPath)} の [Brake] と同じ");
-                    plan.baseEdits.Add(new DcRepairEdit
+                    lines.Insert(0, $"; 気動車車両パック最新版に合わせて追加。値は性能ファイル {Path.GetFileName(brakeParams.FullPath)} の [Brake] と同じ");
+                    plan.baseEdits.Add(new DcFixStep
                     {
                         File = b.File, Line = insertAfter, Insert = lines,
                         Description = $"[AutomaticBrakeSystem.dll] に {string.Join("・", lacks.Where(k => lines.Any(l => l.StartsWith(k + " "))))} を追加(性能ファイルの [Brake] と同じ値)",
@@ -999,16 +1002,16 @@ namespace BveRefViewer
                     plan.baseManual.Add($"{name}: [{ob.Section}] は最新版にない方式です。編成の書き方(CombinedFormationType)に書き換える必要があります");
             }
 
-            // 今入っているパックが最新版でなければ、修復後は最新版のパックが必要になる
+            // 今入っているパックが最新版でなければ、直したあとは最新版のパックが必要になる
             foreach (var p in vehicles.SelectMany(v => v.Packs).Distinct())
                 if (p.Found && !p.IsLatest(data))
-                    plan.Cautions.Add($"今入っているパック {p.Dir} は最新版ではありません({p.Describe(data)})。修復後は、最新版 {data.Latest.Label} のパックに入れ替える必要があります。");
+                    plan.Cautions.Add($"今入っているパック {p.Dir} は最新版ではありません({p.Describe(data)})。直したあとは、最新版 {data.Latest.Label} のパックに入れ替える必要があります。");
             if (plan.Conversions.Count > 0)
             {
                 plan.Cautions.Add("古いブレーキ DLL の設定を移すときは、古い書き方の項目も残します(最新版は知らない項目を読み飛ばします)。" +
                                   "同じ名前の項目でも、版によって意味が変わっている場合があります。");
                 plan.Cautions.Add("パック同梱の車両は BveHooker(Plugin\\BveHooker\\BveHooker.dll)も読み込んでいます。ブレーキの効き方が合わないときは、" +
-                                  "Instructions.yml に足すことも検討してください(自動では足しません)。");
+                                  "Instructions.yml に足すことも検討してください(この直し方には含めていません)。");
             }
             plan.Rebuild();
             return plan;
@@ -1118,7 +1121,7 @@ namespace BveRefViewer
                 }
 
                 // 音の設定(Sound.txt の [AutomaticBrake]): 最新版で必須の音の項目が無いと読み込みで止まるので、パック同梱の音を足す
-                DcRepairEdit soundEdit = null;
+                DcFixStep soundEdit = null;
                 var sound = DcSoundFile.Read(ob.File, ob.Values);
                 if (sound != null && latestBrake.SoundRequired.TryGetValue(c.Target, out var sreq))
                 {
@@ -1127,13 +1130,13 @@ namespace BveRefViewer
                     if (sUnresolved != null)
                     {
                         // 音が決まらないまま移すと、最新版は読み込みで止まるので移さない
-                        Manual.Add($"{c.Title}: {sUnresolved}。音が決まらないため、自動では移しません");
+                        Manual.Add($"{c.Title}: {sUnresolved}。音を決めてから、設定を移してください");
                         continue;
                     }
                 }
                 if (unresolved.Count > 0)
                 {
-                    Manual.Add($"{c.Title}: SystemType = {c.Target} に移すのに必要な {string.Join("・", unresolved)} の値が決まらないため、自動では移しません"
+                    Manual.Add($"{c.Title}: SystemType = {c.Target} に移すのに必要な {string.Join("・", unresolved)} の値が決まらないため、移し方を示せません"
                         + (template == null ? "(パックが見つからないか、パックの PluginSettings に同じ方式の設定が無いため、値を借りられません)" : "")
                         + "。「参考にする設定」で同じ方式の新しい形の設定を選ぶか、パック同梱の同じ方式の設定と見比べて書き直してください");
                     continue;
@@ -1146,7 +1149,7 @@ namespace BveRefViewer
                 {
                     if (!doneRefs.Add(r.SourceFile + "\n" + r.SourceLine)) continue;
                     string folder = r.Rel.Split('/')[2];
-                    Edits.Add(new DcRepairEdit
+                    Edits.Add(new DcFixStep
                     {
                         File = r.SourceFile, Line = r.SourceLine,
                         Find = Regex.Escape(folder) + @"[\\/¥]+" + Regex.Escape(Path.GetFileName(r.Rel)), Replace = "AutomaticBrakeSystem.dll",
@@ -1155,13 +1158,13 @@ namespace BveRefViewer
                 }
 
                 // (2) 見出しを [AutomaticBrakeSystem.dll] にして、方式を書く
-                Edits.Add(new DcRepairEdit
+                Edits.Add(new DcFixStep
                 {
                     File = ob.File, Line = ob.HeaderLine,
                     Find = @"\[\s*" + Regex.Escape(ob.Section) + @"\s*\]", Replace = "[AutomaticBrakeSystem.dll]",
                     Insert = new List<string>
                     {
-                        $"; BveRefViewer の応急修復で [{ob.Section}] から移した({DateTime.Now:yyyy-MM-dd})。"
+                        $"; [{ob.Section}] から移した。"
                             + (c.Target == c.Inferred ? c.Evidence : $"方式は {c.Target} を選んだ(推定は {c.Inferred}: {c.Evidence})"),
                         $"SystemType = {c.Target}",
                     },
@@ -1172,11 +1175,11 @@ namespace BveRefViewer
                 foreach (var (key, oldVal, newVal) in replaced)
                 {
                     if (!ob.KeyLines.TryGetValue(key, out int line)) continue;
-                    Edits.Add(new DcRepairEdit
+                    Edits.Add(new DcFixStep
                     {
                         File = ob.File, Line = line,
                         Find = @"^\s*" + Regex.Escape(key) + @"\s*=.*$",
-                        Replace = $"{key} = {newVal}  ; 元は {oldVal}(BveRefViewer の応急修復で、参考にした設定の値に置き換えた)",
+                        Replace = $"{key} = {newVal}  ; 元は {oldVal}(参考にした設定の値に置き換えた)",
                         Description = $"{key} を参考の設定の値に置き換え({oldVal} → {newVal})",
                     });
                 }
@@ -1188,8 +1191,8 @@ namespace BveRefViewer
                     if (fromReference.Count > 0) src.Add($"{string.Join("・", fromReference)} は参考にした {c.Reference.Path}");
                     if (fromParams.Count > 0) src.Add($"{string.Join("・", fromParams)} は性能ファイル {Path.GetFileName(c.Params.Path)} の [Brake]");
                     if (fromTemplate.Count > 0) src.Add($"{string.Join("・", fromTemplate)} はパック同梱の {RelativeToPack(template.Path)}(SystemType = {c.Target})");
-                    lines.Insert(0, $"; SystemType = {c.Target} の項目(BveRefViewer の応急修復で追加)。値は " + string.Join("、", src) + " と同じ");
-                    Edits.Add(new DcRepairEdit
+                    lines.Insert(0, $"; SystemType = {c.Target} の項目。値は " + string.Join("、", src) + " と同じ");
+                    Edits.Add(new DcFixStep
                     {
                         File = ob.File, Line = ob.LastKeyLine, Insert = lines,
                         Description = fromReference.Count > 0
@@ -1207,25 +1210,6 @@ namespace BveRefViewer
                     if (doneRefs.Add(e.File + "\n" + e.Line)) Edits.Add(e);
             }
             Manual.Sort(StringComparer.Ordinal);
-            RecordStamps();
-        }
-
-        // 計画を作ったときのファイルの更新日時と大きさ(書き換える前に、変わっていないか確かめる)
-        private readonly Dictionary<string, (DateTime time, long length)> stamps =
-            new Dictionary<string, (DateTime, long)>(StringComparer.OrdinalIgnoreCase);
-
-        private void RecordStamps()
-        {
-            foreach (var e in Edits)
-            {
-                if (stamps.ContainsKey(e.File)) continue;
-                try
-                {
-                    var fi = new FileInfo(e.File);
-                    if (fi.Exists) stamps[e.File] = (fi.LastWriteTimeUtc, fi.Length);
-                }
-                catch (Exception) { }
-            }
         }
 
         /// <summary>入っているパックの PluginSettings から、その方式の設定(例: DA → Dc20.txt)を探す。直下のものを優先する。</summary>
@@ -1260,7 +1244,7 @@ namespace BveRefViewer
         /// PluginSettings の SoundFilesRootPath と同じ名前のフォルダの Sound.txt)を、車両の Sound.txt からの相対パスで指す。
         /// 足りないものが無ければ (null, null)。決まらない項目があれば、書き換えは作らず理由を返す。
         /// </summary>
-        private static (DcRepairEdit edit, string unresolved) SoundEdit(DcPackVehicle v, string system, DcSoundFile snd, string[] required)
+        private static (DcFixStep edit, string unresolved) SoundEdit(DcPackVehicle v, string system, DcSoundFile snd, string[] required)
         {
             string label = $"{Path.GetFileName(Path.GetDirectoryName(snd.Path))}\\{Path.GetFileName(snd.Path)}";
             if (!snd.Exists) return (null, $"音の設定 {snd.Path} が見つからないため、[{snd.Section}] の {string.Join("・", required)} を確かめられません");
@@ -1279,8 +1263,8 @@ namespace BveRefViewer
             }
             if (missing.Count > 0)
                 return (null, $"音の設定 {label} の [{snd.Section}] に {string.Join("・", missing)} が必要ですが、入っているパックに同じ項目の音が見つかりません");
-            lines.Insert(0, $"; 気動車車両パック最新版に合わせて BveRefViewer の応急修復で追加({DateTime.Now:yyyy-MM-dd})。音はパック同梱の {RelativeToPack(from)} と同じ");
-            var edit = new DcRepairEdit { File = snd.Path, Description = $"音の設定の [{snd.Section}] に {string.Join("・", lacks)} を追加(パック同梱の音)" };
+            lines.Insert(0, $"; 気動車車両パック最新版に合わせて追加。音はパック同梱の {RelativeToPack(from)} と同じ");
+            var edit = new DcFixStep { File = snd.Path, Description = $"音の設定の [{snd.Section}] に {string.Join("・", lacks)} を追加(パック同梱の音)" };
             if (snd.HeaderLine > 0)
             {
                 edit.Line = snd.LastKeyLine;
@@ -1302,9 +1286,9 @@ namespace BveRefViewer
         };
 
         /// <summary>車両の運転台パネルで、圧力計が ats101〜104 を読んでいる行を mr・er・bp・bc に書き換える。</summary>
-        internal static List<DcRepairEdit> PanelEdits(DcPackVehicle v)
+        internal static List<DcFixStep> PanelEdits(DcPackVehicle v)
         {
-            var edits = new List<DcRepairEdit>();
+            var edits = new List<DcFixStep>();
             var panels = v.Vehicle.DescendantsAndSelf().Where(n => n.Kind == FileKind.Panel && n.Exists)
                           .Select(n => n.FullPath).Distinct(StringComparer.OrdinalIgnoreCase);
             foreach (var file in panels)
@@ -1316,11 +1300,11 @@ namespace BveRefViewer
                     var m = Regex.Match(lines[i], @"^\s*Subject\s*=\s*(ats10[1-4])\b", RegexOptions.IgnoreCase);
                     if (!m.Success) continue;
                     string to = OldPressureSubjects[m.Groups[1].Value];
-                    edits.Add(new DcRepairEdit
+                    edits.Add(new DcFixStep
                     {
                         File = file, Line = i + 1,
                         Find = @"^\s*Subject\s*=\s*" + m.Groups[1].Value + @"\b.*$",
-                        Replace = $"Subject = {to}  ; 元は {m.Groups[1].Value}(BveRefViewer の応急修復で、パックと同じく BVE の圧力に書き換えた)",
+                        Replace = $"Subject = {to}  ; 元は {m.Groups[1].Value}(パックと同じく BVE の圧力に書き換えた)",
                         Description = $"圧力計 {m.Groups[1].Value} → {to}(AutomaticBrakeSystem.dll は ats101〜104 に圧力を書かないため)",
                     });
                 }
@@ -1399,8 +1383,9 @@ namespace BveRefViewer
                 }
                 sb.AppendLine();
             }
-            sb.AppendLine($"■ 自動で直す項目({Edits.Count} 件)  目標: 最新版 {data?.Latest.Label}");
+            sb.AppendLine($"■ 書き換える行({Edits.Count} か所)  目標: 最新版 {data?.Latest.Label}");
             if (Edits.Count == 0) sb.AppendLine("  ありません");
+            else sb.AppendLine("  ※ 行番号は書き換える前のファイルでの番号です。同じファイルの中は、下の行から直すと番号がずれません。");
             foreach (var g in Edits.GroupBy(e => e.File, StringComparer.OrdinalIgnoreCase))
             {
                 sb.AppendLine("  " + g.Key);
@@ -1426,7 +1411,7 @@ namespace BveRefViewer
                 }
             }
             sb.AppendLine();
-            sb.AppendLine($"■ 手で直す必要がある項目({Manual.Count} 件)");
+            sb.AppendLine($"■ 値を決めて直す必要がある項目({Manual.Count} 件)");
             if (Manual.Count == 0) sb.AppendLine("  ありません");
             foreach (var m in Manual) sb.AppendLine("  ・" + m);
             if (Cautions.Count > 0)
@@ -1436,93 +1421,6 @@ namespace BveRefViewer
                 foreach (var c in Cautions) sb.AppendLine("  ・" + c);
             }
             return sb.ToString();
-        }
-
-        /// <summary>
-        /// 計画どおりに書き換える。書き換える前のファイルは「元の名前.bak_日時」として残す。
-        /// 文字コード・BOM・改行の形は元のファイルに合わせる。戻り値は結果の説明。
-        /// ファイルごとに、すべての書き換えが合うことを先に確かめ、1つでも合わなければそのファイルは書き換えない。
-        /// 計画を作ったあとにファイルが変わっていたときも書き換えない。
-        /// </summary>
-        public List<string> Apply()
-        {
-            var log = new List<string>();
-            string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            foreach (var g in Edits.GroupBy(e => e.File, StringComparer.OrdinalIgnoreCase))
-            {
-                string file = g.Key;
-                string tmp = null;
-                try
-                {
-                    if (stamps.TryGetValue(file, out var st))
-                    {
-                        var fi = new FileInfo(file);
-                        if (!fi.Exists || fi.LastWriteTimeUtc != st.time || fi.Length != st.length)
-                        {
-                            log.Add($"✗ {file}: 確認したあとにファイルが変わったため、書き換えませんでした(読み込み直してから修復してください)");
-                            continue;
-                        }
-                    }
-                    var text = BveText.Read(file, int.MaxValue);
-                    var lines = text.Lines.ToList();
-                    var done = new List<string>();
-                    var failed = new List<string>();
-                    // 行番号がずれないよう、後ろの行から直す(合わないものがあっても最後まで確かめて、まとめて知らせる)
-                    foreach (var e in g.OrderByDescending(x => x.Line))
-                    {
-                        int idx = e.Line - 1;
-                        if (idx < 0 || idx >= lines.Count) { failed.Add($"✗ {file} {e.Line} 行目: 行がありません({e.Description})"); continue; }
-                        // 同じ行で置き換えと追加がある場合は、置き換えてから後ろに足す
-                        if (e.Find != null)
-                        {
-                            string after = e.ReplaceIn(lines[idx]);
-                            if (after == null) { failed.Add($"✗ {file} {e.Line} 行目: 書き換える文字列が見つかりません({e.Description})"); continue; }
-                            lines[idx] = after;
-                        }
-                        if (e.Insert != null) lines.InsertRange(idx + 1, e.Insert);
-                        done.Add($"✓ {file} {e.Line} 行目: {e.Description}");
-                    }
-                    if (failed.Count > 0)
-                    {
-                        log.AddRange(failed);
-                        log.Add($"  {file} は書き換えていません(合わない書き換えがあるため。ほかの {done.Count} 件も行っていません)");
-                        continue;
-                    }
-
-                    // 一時ファイルに書いてから置き換える(途中で失敗しても元のファイルが半端に残らないように)
-                    var enc = text.Encoding ?? new UTF8Encoding(false);
-                    string body = string.Join(text.CrLf ? "\r\n" : "\n", lines);
-                    tmp = file + ".tmp_" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write))
-                    {
-                        if (text.HasBom) { var pre = enc.GetPreamble(); fs.Write(pre, 0, pre.Length); }
-                        var bytes = enc.GetBytes(body);
-                        fs.Write(bytes, 0, bytes.Length);
-                    }
-                    string backup = UniqueBackupName(file, stamp);
-                    File.Replace(tmp, file, backup, true);
-                    tmp = null;
-                    log.AddRange(done);
-                    log.Add($"  元のファイル: {backup}");
-                }
-                catch (Exception ex)
-                {
-                    log.Add($"✗ {file}: 書き換えられませんでした({ex.Message})");
-                }
-                finally
-                {
-                    if (tmp != null) { try { File.Delete(tmp); } catch (Exception) { } }
-                }
-            }
-            return log;
-        }
-
-        /// <summary>「元の名前.bak_日時」。同じ秒にもう一度修復したときは、後ろに _2・_3… を付ける。</summary>
-        private static string UniqueBackupName(string file, string stamp)
-        {
-            string name = file + ".bak_" + stamp;
-            for (int i = 2; File.Exists(name); i++) name = file + ".bak_" + stamp + "_" + i;
-            return name;
         }
     }
 }
