@@ -552,7 +552,8 @@ namespace BveRefViewer
             }
         }
 
-        private void AddReference(RefNode parent, string raw, string key, string section, int line,
+        /// <summary>参照を1つ子に付けて展開する。付けた子を返す(付けなかったらnull)。</summary>
+        private RefNode AddReference(RefNode parent, string raw, string key, string section, int line,
                                   string baseDir, string pluginDir, bool pathKey, int depth)
         {
             string resolved = Resolve(raw, baseDir);
@@ -567,8 +568,9 @@ namespace BveRefViewer
                         Kind = FileKind.Unknown, Exists = false,
                     });
                     bad.Warnings.Add("パスとして使えない文字が含まれています");
+                    return bad;
                 }
-                return;
+                return null;
             }
             bool exists = File.Exists(resolved);
             if (!exists && pluginDir != null && !string.Equals(pluginDir, baseDir, StringComparison.OrdinalIgnoreCase))
@@ -578,9 +580,9 @@ namespace BveRefViewer
             }
             if (!exists)
             {
-                if (Directory.Exists(resolved)) return; // フォルダの指定は対象外
+                if (Directory.Exists(resolved)) return null; // フォルダの指定は対象外
                 // パス専用キー以外は、既知の拡張子のときだけ「見つからない」として載せる
-                if (!pathKey && !KnownFileExts.Contains(Path.GetExtension(resolved))) return;
+                if (!pathKey && !KnownFileExts.Contains(Path.GetExtension(resolved))) return null;
             }
 
             var child = new RefNode
@@ -607,6 +609,7 @@ namespace BveRefViewer
 
             parent.AddChild(child);
             Expand(child, depth + 1);
+            return child;
         }
 
         /// <summary>
@@ -953,35 +956,42 @@ namespace BveRefViewer
         // 路線(マップ)
         // ------------------------------------------------------------------
 
-        // マップから他のファイルを読むのは次の文だけ(どれも引用符で囲んだパスを書く)。
-        // マップ構文を全部解析するのは重いので、この文だけを拾う。
-        // パスの書き方: 'ファイル名' か、文字列を入れた変数 $名前。
-        // 後ろに「+」が続くもの('..\Train\local6_' + ceil(rand(3)) + '.txt' など)は実行時まで値が決まらない
-        private const string MapPathPattern = @"(?:'(?<path>[^']*)'|\$(?<var>[A-Za-z_][A-Za-z0-9_]*))(?<concat>\s*\+)?";
-        private static readonly Regex MapIncludeRegex = new Regex(
-            @"\binclude\s*" + MapPathPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex MapLoadRegex = new Regex(
-            @"\b(?<obj>structure|signal|sound3d|sound|station)\s*\.\s*load\s*\(\s*" + MapPathPattern,
-            RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex MapTrainAddRegex = new Regex(
-            @"\btrain\s*\.\s*add\s*\(\s*'(?<key>[^']*)'\s*,\s*" + MapPathPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex MapTrainLoadRegex = new Regex(
-            @"\btrain\s*\[\s*'(?<key>[^']*)'\s*\]\s*\.\s*load\s*\(\s*" + MapPathPattern, RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        // 変数への代入「$名前 = 式;」
-        // 「;」まで同じ行に無いもの(次の行で「+ 乱数 + '.txt';」と続く等)は値が決まらないものとして扱う
-        private static readonly Regex MapVarAssignRegex = new Regex(
-            @"\$(?<name>[A-Za-z_][A-Za-z0-9_]*)\s*=(?!=)\s*(?<expr>[^;]*)(?<end>;)?", RegexOptions.Compiled);
-        private static readonly Regex MapStringLiteralRegex = new Regex(@"^'(?<s>[^']*)'$", RegexOptions.Compiled);
+        // マップから他のファイルを読むのは次の文だけ。マップ構文を全部解析するのは重いので、この文だけを拾う。
+        //   include 式;  Structure.Load(式);  Signal.Load(式);  Sound.Load(式);  Sound3D.Load(式);  Station.Load(式);
+        //   Train.Add(キー, 式, …);  Train[キー].Load(式, …);
+        // 文は「;」(引用符の外)で区切る(1つの文が複数行に分かれていてもよい)。
+        // 式は「'文字列'」「$変数」とそれを「+」でつないだもの。乱数(rand)などで実行時に決まる部分は「*」とみなし、
+        // 当てはまる実在のファイルを参照として拾う(他列車のファイル名を乱数で選ぶ路線が多いため)。
+        private static readonly Regex MapIncludeStmtRegex = new Regex(@"^include\b(?<e>.*)$", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex MapLoadStmtRegex = new Regex(
+            @"^(?<obj>structure|signal|sound3d|sound|station)\s*\.\s*load\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex MapTrainAddStmtRegex = new Regex(@"^train\s*\.\s*add\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex MapTrainLoadStmtRegex = new Regex(
+            @"^train\s*\[(?<key>[^\]]*)\]\s*\.\s*load\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // 変数への代入「$名前 = 式」(「==」は比較なので除く)。名前は数字で始まってもよい(「$3913A」のように列車番号を使う路線がある)
+        private static readonly Regex MapVarAssignStmtRegex = new Regex(
+            @"^\$(?<name>[A-Za-z0-9_]+)\s*=(?!=)(?<expr>.*)$", RegexOptions.Singleline | RegexOptions.Compiled);
         // AtsEX(BveEX)の特別なinclude「<AtsEx::MapPluginUsing>パス」
         private static readonly Regex MapSpecialIncludeRegex = new Regex(
             @"^\s*<(?<ns>[A-Za-z]+)::(?<cmd>[A-Za-z]+)>(?<rest>.*)$", RegexOptions.Compiled);
+        private static readonly Regex MapVarRefRegex = new Regex(@"^\$[A-Za-z0-9_]+$", RegexOptions.Compiled);
+
+        /// <summary>式から推定したパスで、ワイルドカードに当てはまるファイルを拾う最大数(1つの式あたり)。</summary>
+        private const int MaxPatternMatches = 200;
 
         /// <summary>
-        /// マップの変数のうち、文字列そのものが代入されたもの(「$a = 'Train\x.txt';」)。
+        /// マップの変数の値(「$a = 'Train\x.txt';」など)。値の一部が実行時に決まるものは、その部分を「*」にして持つ。
         /// include で読まれる順に代入されていくので、路線全体で1つの辞書を使う(BVEの変数も路線全体で共通)。
-        /// 式(連結や乱数)が代入された変数は値が決まらないので消す。
+        /// 文字列の部分が1つも無い式が代入された変数は消す。
         /// </summary>
-        private readonly Dictionary<string, string> mapVars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, MapValue> mapVars = new Dictionary<string, MapValue>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>マップの式の値。Pattern なら Text の「*」は実行時に決まる部分。</summary>
+        internal struct MapValue
+        {
+            public string Text;
+            public bool Pattern;
+        }
 
         private static readonly Dictionary<string, string> MapLoadKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
@@ -1000,15 +1010,13 @@ namespace BveRefViewer
             var top = node;
             while (top.Parent != null && top.Parent.Kind == FileKind.Route) top = top.Parent;
             string baseDir = Path.GetDirectoryName(top.FullPath);
-            int unresolved = 0;
+            int unresolved = 0, guessed = 0, count = 0;
 
-            void Add(Match m, string key, int lineNo)
+            void Add(string expr, string key, int lineNo)
             {
-                string path;
-                if (m.Groups["concat"].Success) { unresolved++; return; }
-                if (m.Groups["path"].Success) path = m.Groups["path"].Value;
-                else if (!mapVars.TryGetValue(m.Groups["var"].Value, out path)) { unresolved++; return; }
-
+                var v = EvalMapExpr(expr, mapVars);
+                if (v == null) { unresolved++; return; }
+                string path = v.Value.Text;
                 if (key == "include")
                 {
                     // AtsEXのマッププラグイン用の特別なinclude
@@ -1018,59 +1026,240 @@ namespace BveRefViewer
                     var tag = MapSpecialIncludeRegex.Match(path);
                     if (tag.Success)
                     {
-                        if (tag.Groups["cmd"].Value.Equals("MapPluginUsing", StringComparison.OrdinalIgnoreCase))
+                        if (!v.Value.Pattern && tag.Groups["cmd"].Value.Equals("MapPluginUsing", StringComparison.OrdinalIgnoreCase))
                             AddReference(node, tag.Groups["rest"].Value.Trim(), "<" + tag.Groups["ns"].Value + "::MapPluginUsing>",
                                          null, lineNo, baseDir, null, true, depth);
                         return; // それ以外の特別なincludeは対象外
                     }
                 }
-                AddReference(node, path, key, null, lineNo, baseDir, null, true, depth);
-            }
-
-            for (int i = 0; i < text.Lines.Length; i++)
-            {
-
-                if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
-                if (i == 0 && text.FirstLineIsHeader) continue;
-                string raw = text.Lines[i];
-                // ファイルを読む文は必ず引用符か変数を使うので、どちらも無い行は飛ばす(大半の行はここで終わる)
-                if (raw.IndexOf('\'') < 0 && raw.IndexOf('$') < 0) continue;
-                string line = StripMapComment(raw);
-
-                if (line.IndexOf('$') >= 0)
+                if (!v.Value.Pattern)
                 {
-                    foreach (Match m in MapVarAssignRegex.Matches(line))
-                    {
-                        var lit = MapStringLiteralRegex.Match(m.Groups["expr"].Value.Trim());
-                        if (lit.Success && m.Groups["end"].Success) mapVars[m.Groups["name"].Value] = lit.Groups["s"].Value;
-                        else mapVars.Remove(m.Groups["name"].Value);
-                    }
+                    AddReference(node, path, key, null, lineNo, baseDir, null, true, depth);
+                    return;
                 }
-
-                foreach (Match m in MapIncludeRegex.Matches(line))
-                    Add(m, "include", i + 1);
-                foreach (Match m in MapLoadRegex.Matches(line))
-                    Add(m, MapLoadKeys[m.Groups["obj"].Value], i + 1);
-                foreach (Match m in MapTrainAddRegex.Matches(line))
-                    Add(m, "Train.Add('" + m.Groups["key"].Value + "')", i + 1);
-                foreach (Match m in MapTrainLoadRegex.Matches(line))
-                    Add(m, "Train['" + m.Groups["key"].Value + "'].Load", i + 1);
+                // 実行時に決まる部分を含む式: 当てはまる実在のファイルを拾う
+                var matches = MatchPattern(baseDir, path, MaxPatternMatches);
+                if (matches.Count == 0) { unresolved++; return; }
+                foreach (var rel in matches)
+                {
+                    var child = AddReference(node, rel, key, null, lineNo, baseDir, null, true, depth);
+                    if (child != null) child.Note = "式から推定: " + OneLine(expr);
+                    guessed++;
+                }
             }
-            if (unresolved > 0) node.Note = $"値が決まらない変数での参照 {unresolved} 件は未確認";
+
+            foreach (var (stmt, lineNo) in MapStatements(text))
+            {
+                if ((++count & 1023) == 0) Token.ThrowIfCancellationRequested();
+                Match m;
+                if ((m = MapVarAssignStmtRegex.Match(stmt)).Success)
+                {
+                    var v = EvalMapExpr(m.Groups["expr"].Value, mapVars);
+                    if (v != null) mapVars[m.Groups["name"].Value] = v.Value;
+                    else mapVars.Remove(m.Groups["name"].Value);
+                    continue;
+                }
+                if ((m = MapIncludeStmtRegex.Match(stmt)).Success)
+                {
+                    Add(m.Groups["e"].Value, "include", lineNo);
+                    continue;
+                }
+                if ((m = MapLoadStmtRegex.Match(stmt)).Success)
+                {
+                    var args = SplitMapArgs(stmt.Substring(m.Length));
+                    if (args.Count >= 1) Add(args[0], MapLoadKeys[m.Groups["obj"].Value], lineNo);
+                    continue;
+                }
+                if ((m = MapTrainAddStmtRegex.Match(stmt)).Success)
+                {
+                    var args = SplitMapArgs(stmt.Substring(m.Length));
+                    if (args.Count >= 2) Add(args[1], "Train.Add(" + args[0].Trim() + ")", lineNo);
+                    continue;
+                }
+                if ((m = MapTrainLoadStmtRegex.Match(stmt)).Success)
+                {
+                    var args = SplitMapArgs(stmt.Substring(m.Length));
+                    if (args.Count >= 1) Add(args[0], "Train[" + m.Groups["key"].Value.Trim() + "].Load", lineNo);
+                }
+            }
+            var notes = new List<string>();
+            if (guessed > 0) notes.Add($"式から推定したファイル {guessed} 件");
+            if (unresolved > 0) notes.Add($"値が決まらない参照 {unresolved} 件は未確認");
+            if (notes.Count > 0) node.Note = string.Join("、", notes);
         }
 
-        /// <summary>マップのコメント(引用符の外の「#」「//」以降)を外す。</summary>
-        private static string StripMapComment(string line)
+        private static string OneLine(string s) => Regex.Replace(s.Trim(), @"\s+", " ");
+
+        /// <summary>
+        /// マップを文に分ける(引用符の外の「;」で区切る。「#」「//」から行末まではコメント)。
+        /// ファイルを読む文には必ず引用符か変数があるので、どちらも無い文(距離程だけの文など)は返さない。
+        /// 返す文は前後の空白を除いたもの、行番号は文の始まりの行(1始まり)。
+        /// </summary>
+        internal static IEnumerable<(string stmt, int line)> MapStatements(BveTextFile text)
         {
-            bool inQuote = false;
-            for (int i = 0; i < line.Length; i++)
+            var sb = new System.Text.StringBuilder();
+            bool inQuote = false, interesting = false;
+            int startLine = 0;
+            for (int i = 0; i < text.Lines.Length; i++)
             {
-                char c = line[i];
-                if (c == '\'') { inQuote = !inQuote; continue; }
-                if (inQuote) continue;
-                if (c == '#' || (c == '/' && i + 1 < line.Length && line[i + 1] == '/')) return line.Substring(0, i);
+                if (i == 0 && text.FirstLineIsHeader) continue;
+                string line = text.Lines[i];
+                for (int c = 0; c < line.Length; c++)
+                {
+                    char ch = line[c];
+                    if (!inQuote)
+                    {
+                        if (ch == '#' || (ch == '/' && c + 1 < line.Length && line[c + 1] == '/')) break; // 行末までコメント
+                        if (ch == ';')
+                        {
+                            if (interesting) yield return (sb.ToString().Trim(), startLine);
+                            sb.Clear(); interesting = false; startLine = 0;
+                            continue;
+                        }
+                    }
+                    if (ch == '\'') { inQuote = !inQuote; interesting = true; }
+                    else if (ch == '$') interesting = true;
+                    if (startLine == 0 && !char.IsWhiteSpace(ch)) startLine = i + 1;
+                    sb.Append(ch);
+                }
+                // 引用符が行をまたぐことは無いので、行末で閉じる(閉じ忘れで以降が全部文字列になるのを防ぐ)
+                inQuote = false;
+                if (sb.Length > 0) sb.Append(' ');
             }
-            return line;
+            if (interesting) yield return (sb.ToString().Trim(), startLine);
+        }
+
+        /// <summary>「(」の後ろから、対応する「)」までの引数を、トップレベルの「,」で分ける。</summary>
+        internal static List<string> SplitMapArgs(string s)
+        {
+            var args = new List<string>();
+            var cur = new System.Text.StringBuilder();
+            int nest = 0;
+            bool inQuote = false;
+            foreach (char ch in s)
+            {
+                if (ch == '\'') inQuote = !inQuote;
+                if (!inQuote)
+                {
+                    if (ch == '(' || ch == '[') nest++;
+                    else if (ch == ')' || ch == ']')
+                    {
+                        if (nest == 0) { args.Add(cur.ToString()); return args; }
+                        nest--;
+                    }
+                    else if (ch == ',' && nest == 0) { args.Add(cur.ToString()); cur.Clear(); continue; }
+                }
+                cur.Append(ch);
+            }
+            if (cur.ToString().Trim().Length > 0) args.Add(cur.ToString());
+            return args;
+        }
+
+        /// <summary>
+        /// マップの式(「'a' + $b + rand(3) + '.txt'」など)の値。「+」でつないだ項のうち、文字列と値の分かる変数・数は
+        /// そのままつなぎ、それ以外(関数・値の決まらない変数)は「*」にする。文字列の部分が1つも無ければnull。
+        /// </summary>
+        internal static MapValue? EvalMapExpr(string expr, IDictionary<string, MapValue> vars)
+        {
+            var terms = new List<string>();
+            var cur = new System.Text.StringBuilder();
+            int nest = 0;
+            bool inQuote = false;
+            foreach (char ch in expr)
+            {
+                if (ch == '\'') inQuote = !inQuote;
+                if (!inQuote)
+                {
+                    if (ch == '(' || ch == '[') nest++;
+                    else if (ch == ')' || ch == ']') nest--;
+                    else if (ch == '+' && nest == 0) { terms.Add(cur.ToString().Trim()); cur.Clear(); continue; }
+                }
+                cur.Append(ch);
+            }
+            terms.Add(cur.ToString().Trim());
+
+            var sb = new System.Text.StringBuilder();
+            bool pattern = false, anyText = false;
+            foreach (var t in terms)
+            {
+                if (t.Length >= 2 && t[0] == '\'' && t[t.Length - 1] == '\'' && t.IndexOf('\'', 1) == t.Length - 1)
+                {
+                    sb.Append(t, 1, t.Length - 2);
+                    if (t.Length > 2) anyText = true;
+                }
+                else if (MapVarRefRegex.IsMatch(t) && vars.TryGetValue(t.Substring(1), out var v))
+                {
+                    sb.Append(v.Text);
+                    pattern |= v.Pattern;
+                    if (v.Text.Replace("*", "").Length > 0) anyText = true;
+                }
+                else if (t.Length > 0 && t.All(char.IsDigit))
+                {
+                    sb.Append(t);
+                }
+                else if (t.Length > 0)
+                {
+                    // 関数(rand・ceil など)や値の分からない変数: 実行時に決まる
+                    if (sb.Length == 0 || sb[sb.Length - 1] != '*') sb.Append('*');
+                    pattern = true;
+                }
+            }
+            if (!anyText) return null;
+            return new MapValue { Text = sb.ToString(), Pattern = pattern };
+        }
+
+        /// <summary>
+        /// 「*」を含むパス(基準のフォルダからの相対パスか絶対パス)に当てはまる実在のファイルを、基準のフォルダからの
+        /// 相対パス(絶対パスで書かれていればフルパス)で返す。「*」はフォルダ名の中にあってもよい。
+        /// </summary>
+        internal static List<string> MatchPattern(string baseDir, string pattern, int max)
+        {
+            var result = new List<string>();
+            string p = pattern.Replace('/', '\\').Replace('¥', '\\');
+            if (p.Replace("*", "").IndexOfAny(Path.GetInvalidPathChars()) >= 0) return result;
+            bool rooted = p.Length >= 3 && p[1] == ':' && p[2] == '\\' || p.StartsWith("\\\\");
+            string start = rooted ? Path.GetPathRoot(p) : baseDir;
+            var segs = (rooted ? p.Substring(start.Length) : p).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+            if (segs.Length == 0) return result;
+
+            void Walk(string dir, int i)
+            {
+                if (result.Count >= max) return;
+                string seg = segs[i];
+                bool last = i == segs.Length - 1;
+                if (seg.IndexOf('*') < 0)
+                {
+                    string next = Path.Combine(dir, seg);
+                    if (last) { if (File.Exists(next)) result.Add(next); }
+                    else if (seg == ".." || seg == "." || Directory.Exists(next)) Walk(next, i + 1);
+                    return;
+                }
+                var re = new Regex("^" + Regex.Escape(seg).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase);
+                IEnumerable<string> entries;
+                try { entries = last ? Directory.EnumerateFiles(dir) : Directory.EnumerateDirectories(dir); }
+                catch (Exception) { return; }
+                foreach (var e in entries.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                {
+                    if (!re.IsMatch(Path.GetFileName(e))) continue;
+                    if (last) { result.Add(e); if (result.Count >= max) return; }
+                    else Walk(e, i + 1);
+                }
+            }
+            try { Walk(start, 0); } catch (Exception) { }
+            if (rooted) return result.Select(Path.GetFullPath).ToList();
+            // 基準のフォルダからの相対パスに戻す(「..\」で始まるものもそのまま書ける形にする)
+            return result.Select(f => MakeRelativePath(baseDir, Path.GetFullPath(f))).ToList();
+        }
+
+        /// <summary>フォルダからファイルへの相対パス(ドライブが違えばフルパス)。</summary>
+        internal static string MakeRelativePath(string fromDir, string toFile)
+        {
+            if (!string.Equals(Path.GetPathRoot(fromDir), Path.GetPathRoot(toFile), StringComparison.OrdinalIgnoreCase)) return toFile;
+            var from = Path.GetFullPath(fromDir).TrimEnd('\\').Split('\\');
+            var to = toFile.Split('\\');
+            int k = 0;
+            while (k < from.Length && k < to.Length - 1 && string.Equals(from[k], to[k], StringComparison.OrdinalIgnoreCase)) k++;
+            return string.Join("\\", Enumerable.Repeat("..", from.Length - k).Concat(to.Skip(k)));
         }
 
         /// <summary>
