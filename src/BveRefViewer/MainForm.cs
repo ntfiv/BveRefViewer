@@ -68,7 +68,7 @@ namespace BveRefViewer
         {
             Dock = DockStyle.Top, AutoSize = false, Height = 36, Padding = new Padding(4),
             ForeColor = SystemColors.GrayText,
-            Text = "車両フォルダ内で、どこからも参照されていないファイル。\r\nプラグインが独自に読むファイルも出ることがあります。",
+            Text = UnrefNoteText,
         };
 
         // ---- 右側(プレビュー) ----
@@ -674,7 +674,7 @@ namespace BveRefViewer
             string Summary(List<RefNode> list) =>
                 $"参照 {list.Count:#,0} 件 / 見つからない {list.Count(n => !n.Exists)} 件 / 警告 {list.Count(n => n.Exists && n.Warnings.Count > 0)} 件";
             lblStatus.Text = "車両: " + Summary(vehicleNodes)
-                             + $" / 車両フォルダ外 {vehicleNodes.Count(n => n.External)} 件 / 未参照 {unrefList.Items.Count} 個"
+                             + $" / 車両フォルダ外 {vehicleNodes.Count(n => n.External)} 件 / 未参照 {unrefList.Items.Count} 個" + (unrefTruncated ? "(多いため打ち切り)" : "")
                              + (routeNodes.Count > 0 ? "   路線: " + Summary(routeNodes) : "")
                              + (root.DescendantsAndSelf().Any(n => n.UsesAtsEx) ? "   AtsEX使用" : "")
                              + $"   (解析 {scanMs / 1000.0:0.0}秒 + 未参照 {unrefMs / 1000.0:0.0}秒 + 表示 {uiMs / 1000.0:0.0}秒"
@@ -921,7 +921,7 @@ namespace BveRefViewer
         }
 
         /// <summary>「未参照ファイル」一覧の1行分(別スレッドで集めて、画面には後でまとめて載せる)。</summary>
-        private sealed class UnrefItem
+        internal sealed class UnrefItem
         {
             public RefNode Node;
             public long Size;
@@ -931,10 +931,21 @@ namespace BveRefViewer
         /// <summary>
         /// 車両フォルダにあって、どこからも参照されていないファイルを集める(別スレッドで実行)。
         /// </summary>
-        private static List<UnrefItem> FindUnreferenced(RefNode root, CancellationToken token, IProgress<ScanProgress> progress)
+        /// <summary>未参照ファイルの一覧に載せる上限(超えたら打ち切り、一部だけであることを画面に出す)。</summary>
+        internal const int UnrefLimit = 20000;
+
+        /// <summary>未参照ファイルを集めた結果。Truncated なら上限で打ち切った(一覧は一部だけ)。</summary>
+        internal sealed class UnrefResult
+        {
+            public readonly List<UnrefItem> Items = new List<UnrefItem>();
+            public bool Truncated;
+        }
+
+        internal static UnrefResult FindUnreferenced(RefNode root, CancellationToken token, IProgress<ScanProgress> progress)
         {
             progress?.Report(new ScanProgress { Phase = "未参照ファイルを調べています" });
-            var result = new List<UnrefItem>();
+            var res = new UnrefResult();
+            var result = res.Items;
             var referenced = new HashSet<string>(
                 root.DescendantsAndSelf().Where(n => n.Exists).Select(n => n.FullPath), StringComparer.OrdinalIgnoreCase);
 
@@ -949,17 +960,17 @@ namespace BveRefViewer
             foreach (var d in dirs)
                 if (!roots.Any(r => d.StartsWith(r, StringComparison.OrdinalIgnoreCase))) roots.Add(d);
 
-            int scanned = 0;
             foreach (var dir in roots)
             {
-                foreach (var f in EnumerateFilesSafe(dir))
+                // 1つずつ列挙する(キャンセルは列挙の中でも見る。参照済みばかりのフォルダでも効く)
+                // 大きさ・日時は列挙したときに一緒に分かるので、ファイルごとに問い合わせ直さない
+                foreach (var fi in FileWalker.EnumerateFileInfos(dir, token))
                 {
-                    if (++scanned % 256 == 0) token.ThrowIfCancellationRequested(); // 参照済みばかりでも効くよう、数えたファイルの数で見る
+                    string f = fi.FullName;
                     if (referenced.Contains(f)) continue;
-                    if (result.Count >= 20000) return result;
+                    if (result.Count >= UnrefLimit) { res.Truncated = true; return res; }
                     try
                     {
-                        var fi = new FileInfo(f);
                         result.Add(new UnrefItem
                         {
                             Node = new RefNode
@@ -974,31 +985,23 @@ namespace BveRefViewer
                     catch (Exception) { } // 調べている間に消えたファイルなど
                 }
             }
-            return result;
+            return res;
         }
 
-        /// <summary>
-        /// フォルダ以下のファイルを列挙する。アクセスできないサブフォルダがあっても止まらずに飛ばす
-        /// (Directory.EnumerateFiles の AllDirectories は、途中のフォルダで例外が出ると全体が止まるため)。
-        /// </summary>
-        private static IEnumerable<string> EnumerateFilesSafe(string dir)
-        {
-            var stack = new Stack<string>();
-            stack.Push(dir);
-            while (stack.Count > 0)
-            {
-                string d = stack.Pop();
-                string[] files, subs;
-                try { files = Directory.GetFiles(d); subs = Directory.GetDirectories(d); }
-                catch (Exception) { continue; }
-                foreach (var f in files) yield return f;
-                foreach (var s in subs) stack.Push(s);
-            }
-        }
+        /// <summary>未参照ファイルの一覧を上限で打ち切ったか(ステータスバーにも出す)。</summary>
+        private bool unrefTruncated;
 
-        /// <summary>集めた未参照ファイルを一覧に載せる(画面のスレッドで実行)。</summary>
-        private void FillUnreferenced(List<UnrefItem> items)
+        private const string UnrefNoteText = "車両フォルダ内で、どこからも参照されていないファイル。\r\nプラグインが独自に読むファイルも出ることがあります。";
+
+        /// <summary>集めた未参照ファイルを一覧に載せる(画面のスレッドで実行)。上限で打ち切ったときは、一部だけであることを出す。</summary>
+        private void FillUnreferenced(UnrefResult res)
         {
+            var items = res.Items;
+            unrefTruncated = res.Truncated;
+            unrefNote.Text = res.Truncated
+                ? $"※ 未参照ファイルが多いため、最初の {UnrefLimit:#,0} 件だけを表示しています(一覧は一部です)。\r\n" + UnrefNoteText.Replace("\r\n", "")
+                : UnrefNoteText;
+            unrefNote.ForeColor = res.Truncated ? Color.Firebrick : SystemColors.GrayText;
             unrefList.BeginUpdate();
             unrefList.Items.Clear();
             unrefList.ListViewItemSorter = null;
@@ -1094,13 +1097,20 @@ namespace BveRefViewer
                     return;
                 }
                 var sbDir = new StringBuilder("フォルダの中身:\n");
-                try
+                const int maxEntries = 2000; // 大きなフォルダでも画面を止めない
+                int shown = 0, more = 0;
+                foreach (var d in FileWalker.Safe(() => Directory.EnumerateDirectories(n.FullPath)))
                 {
-                    foreach (var d in Directory.GetDirectories(n.FullPath)) sbDir.Append("  [") .Append(Path.GetFileName(d)).Append("]\n");
-                    foreach (var f in Directory.GetFiles(n.FullPath))
-                        sbDir.Append("  ").Append(Path.GetFileName(f)).Append("   ").Append(FormatSize(new FileInfo(f).Length)).Append('\n');
+                    if (shown++ < maxEntries) sbDir.Append("  [").Append(Path.GetFileName(d)).Append("]\n"); else more++;
                 }
-                catch (Exception ex) { sbDir.Append(ex.Message); }
+                foreach (var f in FileWalker.Safe(() => Directory.EnumerateFiles(n.FullPath)))
+                {
+                    if (shown++ >= maxEntries) { more++; continue; }
+                    long len = 0;
+                    try { len = new FileInfo(f).Length; } catch (Exception) { }
+                    sbDir.Append("  ").Append(Path.GetFileName(f)).Append("   ").Append(FormatSize(len)).Append('\n');
+                }
+                if (more > 0) sbDir.Append($"  …ほか {more:#,0} 件(多いので最初の {maxEntries:#,0} 件だけ表示)\n");
                 ShowText(sbDir.ToString(), 0, null);
                 return;
             }
@@ -1368,7 +1378,7 @@ namespace BveRefViewer
             else if (Directory.Exists(dir))
             {
                 // 拡張子違い・似た名前のファイルがあれば候補として出す(打ち間違いの発見用)
-                var similar = Directory.GetFiles(dir)
+                var similar = FileWalker.Safe(() => Directory.EnumerateFiles(dir))
                     .Where(f => Path.GetFileNameWithoutExtension(f).Equals(name, StringComparison.OrdinalIgnoreCase)
                              || Path.GetFileName(f).IndexOf(name, StringComparison.OrdinalIgnoreCase) >= 0)
                     .Take(20).ToList();

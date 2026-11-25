@@ -748,12 +748,9 @@ namespace BveRefViewer
                 FullPath = dir, RawValue = raw, Key = key, Section = section, Line = line,
                 Kind = FileKind.Folder, Exists = true,
             });
-            string[] files;
-            try { files = Directory.GetFiles(dir); }
-            catch (Exception) { return; }
             // フォルダの中身は一覧として並べるだけで、中身の解析(参照たどり)はしない。
             // KTY_libのNOTICE.txtのような説明書きは一覧にも出さない
-            foreach (var f in files.Where(x => !DocFileRegex.IsMatch(Path.GetFileName(x)))
+            foreach (var f in FileWalker.Safe(() => Directory.EnumerateFiles(dir)).Where(x => !DocFileRegex.IsMatch(Path.GetFileName(x)))
                                    .OrderBy(x => x, StringComparer.OrdinalIgnoreCase).Take(500))
             {
                 var kind = Kind(f, null, FileKind.Unknown);
@@ -841,9 +838,12 @@ namespace BveRefViewer
             }
 
             string dir = Path.GetDirectoryName(node.FullPath);
-            string[] files;
-            try { files = Directory.GetFiles(dir); }
-            catch (Exception) { return; }
+            // 同じフォルダのファイルのうち、設定ファイルの候補(設定ファイルの拡張子か detailmodules.txt)だけを覚える
+            // (DLL のフォルダに大量のファイルがあっても、全部の名前を配列にしない)
+            var files = FileWalker.Safe(() => Directory.EnumerateFiles(dir))
+                .Where(f => PluginConfigExts.Contains(Path.GetExtension(f))
+                         || Path.GetFileName(f).Equals("detailmodules.txt", StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
             // DetailManager(とMultiplexer)はdetailmodules.txtを読む
             string dllBase = Path.GetFileNameWithoutExtension(node.FullPath);
@@ -1021,7 +1021,7 @@ namespace BveRefViewer
             var top = node;
             while (top.Parent != null && top.Parent.Kind == FileKind.Route) top = top.Parent;
             string baseDir = Path.GetDirectoryName(top.FullPath);
-            int unresolved = 0, guessed = 0, count = 0;
+            int unresolved = 0, guessed = 0, count = 0, truncatedExprs = 0;
 
             void Add(string expr, string key, int lineNo)
             {
@@ -1049,8 +1049,9 @@ namespace BveRefViewer
                     return;
                 }
                 // 実行時に決まる部分を含む式: 当てはまる実在のファイルを拾う
-                var matches = MatchPattern(baseDir, path, MaxPatternMatches);
+                var matches = MatchPattern(baseDir, path, MaxPatternMatches, out bool cut);
                 if (matches.Count == 0) { unresolved++; return; }
+                if (cut) truncatedExprs++;
                 foreach (var rel in matches)
                 {
                     var child = AddReference(node, rel, key, null, lineNo, baseDir, null, true, depth);
@@ -1096,6 +1097,7 @@ namespace BveRefViewer
             var notes = new List<string>();
             if (guessed > 0) notes.Add($"式から推定したファイル {guessed} 件");
             if (unresolved > 0) notes.Add($"値が決まらない参照 {unresolved} 件は未確認");
+            if (truncatedExprs > 0) notes.Add($"当てはまるファイルが多い式 {truncatedExprs} 件は {MaxPatternMatches} 個で打ち切り");
             if (notes.Count > 0) node.Note = string.Join("、", notes);
         }
 
@@ -1224,9 +1226,14 @@ namespace BveRefViewer
         /// <summary>
         /// 「*」を含むパス(基準のフォルダからの相対パスか絶対パス)に当てはまる実在のファイルを、基準のフォルダからの
         /// 相対パス(絶対パスで書かれていればフルパス)で返す。「*」はフォルダ名の中にあってもよい。
+        /// 並びは名前順(フォルダごとに、当てはまったものだけを並べ替える。フォルダの中身全部は並べ替えない)。
+        /// max 個を超えて当てはまるときは max 個で打ち切り、truncated を true にする。
         /// </summary>
-        internal static List<string> MatchPattern(string baseDir, string pattern, int max)
+        internal static List<string> MatchPattern(string baseDir, string pattern, int max) => MatchPattern(baseDir, pattern, max, out _);
+
+        internal static List<string> MatchPattern(string baseDir, string pattern, int max, out bool truncated)
         {
+            truncated = false;
             var result = new List<string>();
             string p = pattern.Replace('/', '\\').Replace('¥', '\\');
             if (p.Replace("*", "").IndexOfAny(Path.GetInvalidPathChars()) >= 0) return result;
@@ -1235,9 +1242,11 @@ namespace BveRefViewer
             var segs = (rooted ? p.Substring(start.Length) : p).Split(new[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
             if (segs.Length == 0) return result;
 
+            // 打ち切ったかが分かるように、1つ多く探す
+            int limit = max + 1;
             void Walk(string dir, int i)
             {
-                if (result.Count >= max) return;
+                if (result.Count >= limit) return;
                 string seg = segs[i];
                 bool last = i == segs.Length - 1;
                 if (seg.IndexOf('*') < 0)
@@ -1248,17 +1257,22 @@ namespace BveRefViewer
                     return;
                 }
                 var re = new Regex("^" + Regex.Escape(seg).Replace(@"\*", ".*") + "$", RegexOptions.IgnoreCase);
-                IEnumerable<string> entries;
-                try { entries = last ? Directory.EnumerateFiles(dir) : Directory.EnumerateDirectories(dir); }
-                catch (Exception) { return; }
-                foreach (var e in entries.OrderBy(x => x, StringComparer.OrdinalIgnoreCase))
+                // 当てはまるものだけを集めてから名前順にする(フォルダの中身全部は覚えない・並べ替えない)
+                var matched = FileWalker.Safe(() => last ? Directory.EnumerateFiles(dir) : Directory.EnumerateDirectories(dir))
+                    .Where(e => re.IsMatch(Path.GetFileName(e))).ToList();
+                matched.Sort(StringComparer.OrdinalIgnoreCase);
+                foreach (var e in matched)
                 {
-                    if (!re.IsMatch(Path.GetFileName(e))) continue;
-                    if (last) { result.Add(e); if (result.Count >= max) return; }
+                    if (last) { result.Add(e); if (result.Count >= limit) return; }
                     else Walk(e, i + 1);
                 }
             }
             try { Walk(start, 0); } catch (Exception) { }
+            if (result.Count > max)
+            {
+                truncated = true;
+                result.RemoveAt(result.Count - 1);
+            }
             if (rooted) return result.Select(Path.GetFullPath).ToList();
             // 基準のフォルダからの相対パスに戻す(「..\」で始まるものもそのまま書ける形にする)
             return result.Select(f => MakeRelativePath(baseDir, Path.GetFullPath(f))).ToList();

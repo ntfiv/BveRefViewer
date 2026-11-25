@@ -113,9 +113,8 @@ namespace BveRefViewer
         public static List<string> FindVehicleFiles(string folder, CancellationToken token = default)
         {
             var result = new List<string>();
-            foreach (var f in EnumerateFiles(folder))
+            foreach (var f in EnumerateFiles(folder, token))
             {
-                token.ThrowIfCancellationRequested();
                 if (!f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) continue;
                 try
                 {
@@ -139,20 +138,9 @@ namespace BveRefViewer
             catch (Exception) { return false; }
         }
 
-        internal static IEnumerable<string> EnumerateFiles(string dir)
-        {
-            var stack = new Stack<string>();
-            stack.Push(dir);
-            while (stack.Count > 0)
-            {
-                string cur = stack.Pop();
-                string[] fs, ds;
-                try { fs = Directory.GetFiles(cur); ds = Directory.GetDirectories(cur); }
-                catch (Exception) { continue; }
-                foreach (var f in fs) yield return f;
-                foreach (var s in ds.OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase)) stack.Push(s);
-            }
-        }
+        /// <summary>フォルダの下のファイル(サブフォルダは名前順にたどる)。1つずつ列挙する。</summary>
+        internal static IEnumerable<string> EnumerateFiles(string dir, CancellationToken token = default)
+            => FileWalker.EnumerateFiles(dir, token, ascendingSubfolders: true);
 
         private static RefScanner NewScanner(CancellationToken token, IProgress<ScanProgress> progress)
             => new RefScanner { CheckTextures = true, Token = token, Progress = progress }; // 公開するときはテクスチャも必要
@@ -326,16 +314,20 @@ namespace BveRefViewer
         private static void AddUnreferenced(PublishPlan plan, string folder, bool recursive, CancellationToken token)
         {
             if (!Directory.Exists(folder)) return;
-            IEnumerable<string> files;
-            try { files = recursive ? EnumerateFiles(folder) : Directory.GetFiles(folder); }
-            catch (Exception) { return; }
+            // 大きさは列挙したときに一緒に分かるので、ファイルごとに問い合わせ直さない
+            IEnumerable<FileInfo> files = recursive
+                ? FileWalker.EnumerateFileInfos(folder, token, ascendingSubfolders: true)
+                : FileWalker.SafeInfo(() => new DirectoryInfo(folder).EnumerateFiles()); // そのフォルダの直下だけ
             int n = 0;
-            foreach (var f in files)
+            foreach (var fi in files)
             {
                 if ((++n & 255) == 0) token.ThrowIfCancellationRequested();
+                string f = fi.FullName;
                 string rel = RelativeTo(f, plan.ScenariosRoot);
                 if (rel == null || plan.Items.ContainsKey(rel)) continue;
-                plan.Items[rel] = new PublishItem { Source = f, Rel = rel, Size = SizeOf(f) };
+                long size;
+                try { size = fi.Length; } catch (Exception) { size = 0; }
+                plan.Items[rel] = new PublishItem { Source = f, Rel = rel, Size = size };
             }
         }
 

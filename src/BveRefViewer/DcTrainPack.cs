@@ -486,20 +486,7 @@ namespace BveRefViewer
             return ps;
         }
 
-        private static IEnumerable<string> EnumerateFiles(string dir)
-        {
-            var stack = new Stack<string>();
-            stack.Push(dir);
-            while (stack.Count > 0)
-            {
-                string cur = stack.Pop();
-                string[] fs, ds;
-                try { fs = Directory.GetFiles(cur); ds = Directory.GetDirectories(cur); }
-                catch (Exception) { continue; }
-                foreach (var f in fs) yield return f;
-                foreach (var s in ds) stack.Push(s);
-            }
-        }
+        private static IEnumerable<string> EnumerateFiles(string dir) => FileWalker.EnumerateFiles(dir);
 
         /// <summary>git の blob id(「blob 長さ\0」+中身 の SHA-1)。</summary>
         private static string BlobId(string path)

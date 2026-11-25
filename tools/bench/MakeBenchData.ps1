@@ -10,13 +10,15 @@
 #   Bench\x\s*.x, Bench\big.x    テキスト形式の .x(大きな .x は BigXMB。最後の方にもテクスチャがある)
 #   Bench\train\t*.txt           他列車ファイル
 #   Bench\veh\vehicle.txt ほか   車両(パネル・サウンド)
-#   Bench\unref\*.txt            どこからも読まれないファイル(ExtraFiles 個。未参照ファイルの探索を測る)
+#   Bench\veh\unref\…\*.dat      車両フォルダの中の、どこからも読まれないファイル(ExtraFiles 個。未参照ファイルの探索・列挙を測る)
+#                                -ExtraLayout flat なら1つのフォルダに全部、nested なら 100 個ずつのフォルダに分ける
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [int]$MapMB = 50,
     [int]$XCount = 2000,
     [int]$BigXMB = 60,
-    [int]$ExtraFiles = 0
+    [int]$ExtraFiles = 0,
+    [ValidateSet('flat', 'nested')][string]$ExtraLayout = 'nested'
 )
 $ErrorActionPreference = 'Stop'
 $root = Join-Path $Out 'Scenarios'
@@ -74,8 +76,13 @@ while ($n -lt $target) {
 $w.Write("Train.Add('t20', 'train\\t20.txt', 'L', 1);`r`n")
 $w.Close()
 
-# 読まれないファイル
-for ($i = 0; $i -lt $ExtraFiles; $i++) { W "$b\unref\u$i.txt" "unused $i`r`n" }
+# 読まれないファイル(車両フォルダの中)
+$bytes = [byte[]](1, 2, 3)
+for ($i = 0; $i -lt $ExtraFiles; $i++) {
+    $d = if ($ExtraLayout -eq 'flat') { "$b\veh\unref" } else { "$b\veh\unref\d{0}\e{1}" -f [int][math]::Floor($i / 1000), ([int][math]::Floor($i / 100) % 10) }
+    if (($i % 100) -eq 0) { [void][IO.Directory]::CreateDirectory($d) } # 100 個ごとにフォルダが変わる(flat でも作り直すだけ)
+    [IO.File]::WriteAllBytes("$d\u$i.dat", $bytes)
+}
 
 "made: $root"
 "  map.txt {0:N1} MB, big.x {1:N1} MB, small .x {2}, unreferenced {3}" -f ((Get-Item "$b\map.txt").Length / 1MB), ((Get-Item "$b\big.x").Length / 1MB), $XCount, $ExtraFiles
