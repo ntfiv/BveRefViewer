@@ -28,6 +28,7 @@
     <Compile Include="..\..\src\BveRefViewer\RefScanner.cs" Link="Core\RefScanner.cs" />
     <Compile Include="..\..\src\BveRefViewer\DcTrainPack.cs" Link="Core\DcTrainPack.cs" />
     <Compile Include="..\..\src\BveRefViewer\DataSummary.cs" Link="Core\DataSummary.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Publish.cs" Link="Core\Publish.cs" />
     <!-- 気動車車両パックの版の情報。本体と同じ論理名で埋め込む(DcPackData がこの名前で読む) -->
     <EmbeddedResource Include="..\..\src\BveRefViewer\DcTrainPack.dat" LogicalName="DcTrainPack.dat" />
   </ItemGroup>

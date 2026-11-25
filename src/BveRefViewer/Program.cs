@@ -33,6 +33,12 @@ namespace BveRefViewer
                                 ri >= 0 && ri + 1 < args.Length ? args[ri + 1] : null);
             }
 
+            // 「--publish vehicle 車両フォルダ 報告.txt [--out まとめ先] [--scenarios Scenariosフォルダ]」
+            // 「--publish route 報告.txt [--out まとめ先] [--with-vehicles] シナリオ…」: 公開用にまとめる内容を書き出す
+            // (--out を付けるとコピーもする。確認用。画面の「公開用にまとめる」と同じ既定のチェックでまとめる)
+            if (args.Length >= 3 && args[0] == "--publish")
+                return PublishCli(args);
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -80,6 +86,7 @@ namespace BveRefViewer
                         if (action != null && action.StartsWith("tab") && int.TryParse(action.Substring(3), out int tabNo)) form.ShowTabForTest(tabNo);
                         Application.DoEvents();
                         if (action == "dcguide") form.ShowDcFixGuideForTest(args[2]); // 直し方の画面を撮る
+                        else if (action == "publish") form.ShowPublishForTest(args[2]); // 公開用にまとめる画面を撮る
                         else form.SaveScreenshot(args[2]);
                         form.Close();
                     };
@@ -118,6 +125,39 @@ namespace BveRefViewer
             sb.AppendLine();
             sb.Append(DataSummary.Build(root, DataSummary.LoadLibraryDefs(), dc).Report());
             File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
+            return 0;
+        }
+
+        private static int PublishCli(string[] args)
+        {
+            string Opt(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+            var flags = new[] { "--out", "--scenarios" };
+            // 位置引数(オプションとその値を除いたもの)
+            var pos = args.Skip(1).Where((a, i) => !a.StartsWith("--") && !(i > 0 && flags.Contains(args[i]))).ToList();
+            string outDir = Opt("--out");
+            PublishPlan plan;
+            string report;
+            if (args[1] == "vehicle")
+            {
+                string folder = Path.GetFullPath(pos[1]);
+                report = pos[2];
+                string scen = Opt("--scenarios") ?? Publisher.FindScenariosRoot(folder);
+                if (scen == null) { File.WriteAllText(report, "Scenarios フォルダが見つかりません(--scenarios で指定してください)", new UTF8Encoding(true)); return 1; }
+                plan = Publisher.BuildVehicle(folder, scen);
+            }
+            else
+            {
+                report = pos[1];
+                plan = Publisher.BuildRoute(pos.Skip(2).Select(Path.GetFullPath).ToList());
+                if (Array.IndexOf(args, "--with-vehicles") >= 0) Publisher.AddVehicles(plan, Publisher.VehiclesOf(plan));
+            }
+            var sb = new StringBuilder(Publisher.Describe(plan));
+            if (outDir != null)
+            {
+                int n = Publisher.Copy(plan, outDir);
+                sb.Insert(0, $"コピーした: {n} 個 → {Publisher.OutputScenarios(outDir)}\r\n\r\n");
+            }
+            File.WriteAllText(report, sb.ToString(), new UTF8Encoding(true));
             return 0;
         }
 

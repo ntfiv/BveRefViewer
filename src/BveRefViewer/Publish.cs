@@ -1,0 +1,442 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+namespace BveRefViewer
+{
+    // =====================================================================
+    // 公開用にまとめる(作者が車両・路線を配布するときの支援)
+    //   車両・路線が読み込むファイルを集め、「Scenarios\…」の形でまとめ先にコピーする。
+    //   Scenarios の直下のフォルダが、まとめる車両・路線と違うもの(GeneralAtsPlugin・BveDcTrainPack-master・
+    //   Nagoya_Common など)は「外部」として含めず、利用者向けの「名前_が必要です」の空フォルダを付けられる。
+    // =====================================================================
+
+    /// <summary>まとめるファイル1つ。</summary>
+    internal sealed class PublishItem
+    {
+        /// <summary>元のファイル(フルパス)。</summary>
+        public string Source;
+        /// <summary>Scenarios からの相対パス(まとめ先でもこの場所に置く)。</summary>
+        public string Rel;
+        /// <summary>車両・路線から読み込まれている。</summary>
+        public bool Referenced;
+        /// <summary>利用者が自分で追加した。</summary>
+        public bool Manual;
+        /// <summary>まとめるか。</summary>
+        public bool Checked;
+        /// <summary>補足(「式から推定」など)。</summary>
+        public string Note;
+        public long Size;
+    }
+
+    /// <summary>含めない外部のフォルダ(Scenarios の直下のフォルダ1つ)。</summary>
+    internal sealed class PublishExternal
+    {
+        /// <summary>Scenarios の直下のフォルダ名(例: GeneralAtsPlugin)。</summary>
+        public string Name;
+        /// <summary>参照しているファイルの数。</summary>
+        public int Files;
+        /// <summary>「名前_が必要です」の空フォルダを付けるか。</summary>
+        public bool AddPlaceholder = true;
+        public string PlaceholderName => Name + "_が必要です";
+    }
+
+    /// <summary>路線のシナリオが使う車両(「車両も含めますか?」で選ぶもの)。</summary>
+    internal sealed class PublishVehicleChoice
+    {
+        public RefNode Node;
+        /// <summary>Scenarios からの相対パス。</summary>
+        public string Rel;
+        public bool Include = true;
+    }
+
+    /// <summary>まとめる内容。</summary>
+    internal sealed class PublishPlan
+    {
+        /// <summary>元の Scenarios フォルダ(まとめ先ではこの中身を「Scenarios」フォルダに置く)。</summary>
+        public string ScenariosRoot;
+        /// <summary>Scenarios からの相対パス(大文字小文字を区別しない) → まとめるファイル。</summary>
+        public readonly Dictionary<string, PublishItem> Items = new Dictionary<string, PublishItem>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<PublishExternal> Externals = new List<PublishExternal>();
+        /// <summary>まとめるときに作る空のフォルダ(Scenarios からの相対パス。車両フォルダの上の階層など)。</summary>
+        public readonly HashSet<string> Folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>見つからないファイル・Scenarios の外のファイルなど、作者に知らせること。</summary>
+        public readonly List<string> Warnings = new List<string>();
+        /// <summary>調べたシナリオ・車両のツリー(画面の「車両も含めますか?」と確認用)。</summary>
+        public readonly List<RefNode> Roots = new List<RefNode>();
+
+        public IEnumerable<PublishItem> CheckedItems => Items.Values.Where(i => i.Checked);
+    }
+
+    /// <summary>まとめる内容を集める・コピーする。</summary>
+    internal static class Publisher
+    {
+        /// <summary>まとめ先に作るフォルダの名前。</summary>
+        public const string ScenariosFolderName = "Scenarios";
+
+        /// <summary>パスの上にある「Scenarios」という名前のフォルダ(無ければnull)。</summary>
+        public static string FindScenariosRoot(string path)
+        {
+            for (var d = new DirectoryInfo(Path.GetFullPath(path)); d != null; d = d.Parent)
+                if (d.Name.Equals(ScenariosFolderName, StringComparison.OrdinalIgnoreCase)) return d.FullName;
+            return null;
+        }
+
+        /// <summary>dir が root の中(同じフォルダを含む)か。</summary>
+        public static bool IsUnder(string path, string root)
+        {
+            string p = Path.GetFullPath(path).TrimEnd('\\') + "\\";
+            string r = Path.GetFullPath(root).TrimEnd('\\') + "\\";
+            return p.StartsWith(r, StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>root からの相対パス(root の外ならnull)。</summary>
+        public static string RelativeTo(string path, string root)
+        {
+            if (!IsUnder(path, root)) return null;
+            string full = Path.GetFullPath(path).TrimEnd('\\');
+            string r = Path.GetFullPath(root).TrimEnd('\\');
+            return full.Length == r.Length ? "" : full.Substring(r.Length + 1);
+        }
+
+        /// <summary>相対パスの最初のフォルダ(Scenarios の直下のフォルダ)。Scenarios 直下のファイルなら ""。</summary>
+        public static string TopFolder(string rel)
+        {
+            int i = rel.IndexOf('\\');
+            return i < 0 ? "" : rel.Substring(0, i);
+        }
+
+        /// <summary>フォルダの下(サブフォルダも)にある車両ファイル(ヘッダーが「BveTs Vehicle」のもの)。</summary>
+        public static List<string> FindVehicleFiles(string folder, CancellationToken token = default)
+        {
+            var result = new List<string>();
+            foreach (var f in EnumerateFiles(folder))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!f.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) continue;
+                try
+                {
+                    var h = BveText.ReadHeaderOnly(f, 4096);
+                    if (h != null && h.IsBveTs && "Vehicle".Equals(h.HeaderType, StringComparison.OrdinalIgnoreCase)) result.Add(f);
+                }
+                catch (Exception) { }
+            }
+            result.Sort(StringComparer.OrdinalIgnoreCase);
+            return result;
+        }
+
+        /// <summary>シナリオファイル(ヘッダーが「BveTs Scenario」)か。</summary>
+        public static bool IsScenarioFile(string path)
+        {
+            try
+            {
+                var h = BveText.ReadHeaderOnly(path, 4096);
+                return h != null && h.IsBveTs && "Scenario".Equals(h.HeaderType, StringComparison.OrdinalIgnoreCase);
+            }
+            catch (Exception) { return false; }
+        }
+
+        internal static IEnumerable<string> EnumerateFiles(string dir)
+        {
+            var stack = new Stack<string>();
+            stack.Push(dir);
+            while (stack.Count > 0)
+            {
+                string cur = stack.Pop();
+                string[] fs, ds;
+                try { fs = Directory.GetFiles(cur); ds = Directory.GetDirectories(cur); }
+                catch (Exception) { continue; }
+                foreach (var f in fs) yield return f;
+                foreach (var s in ds.OrderByDescending(x => x, StringComparer.OrdinalIgnoreCase)) stack.Push(s);
+            }
+        }
+
+        private static RefScanner NewScanner(CancellationToken token)
+            => new RefScanner { CheckTextures = true, Token = token }; // 公開するときはテクスチャも必要
+
+        // ------------------------------------------------------------------
+        // 車両を公開する
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// 車両フォルダの下の車両ファイルをすべて調べ、まとめる内容を作る。
+        /// scenariosRoot は車両フォルダの上にある Scenarios(FindScenariosRoot で見つからなければ利用者に聞いたもの)。
+        /// </summary>
+        public static PublishPlan BuildVehicle(string vehicleFolder, string scenariosRoot, CancellationToken token = default)
+        {
+            var plan = new PublishPlan { ScenariosRoot = Path.GetFullPath(scenariosRoot).TrimEnd('\\') };
+            string folderRel = RelativeTo(vehicleFolder, plan.ScenariosRoot);
+            if (folderRel == null) throw new ArgumentException("車両フォルダが Scenarios フォルダの中にありません。");
+            var files = FindVehicleFiles(vehicleFolder, token);
+            if (files.Count == 0) plan.Warnings.Add($"{vehicleFolder} の下に車両ファイル(BveTs Vehicle)がありません。");
+            foreach (var f in files)
+            {
+                var root = NewScanner(token).ScanRoot(f);
+                plan.Roots.Add(root);
+                AddVehicle(plan, root, vehicleFolder);
+            }
+            AddUnreferenced(plan, vehicleFolder, true);
+            AddUnreferenced(plan, plan.ScenariosRoot, false); // Scenarios 直下の Readme など
+            AddFolderChain(plan, folderRel);
+            return plan;
+        }
+
+        /// <summary>車両のツリーのファイルを加える。車両フォルダと同じ Scenarios 直下のフォルダにあるものを含め、それ以外は外部とする。</summary>
+        private static void AddVehicle(PublishPlan plan, RefNode vehicle, string vehicleFolder)
+        {
+            string own = TopFolder(RelativeTo(vehicleFolder ?? vehicle.VehicleRoot ?? Path.GetDirectoryName(vehicle.FullPath), plan.ScenariosRoot) ?? "");
+            AddTree(plan, vehicle, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { own }, null);
+        }
+
+        // ------------------------------------------------------------------
+        // 路線を公開する
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// シナリオ(複数可)を調べる。Scenarios はシナリオのあるフォルダ(シナリオは Scenarios の直下に置く決まり)。
+        /// 車両は含めない(含める車両を選んでから AddVehicles で加える)。
+        /// </summary>
+        public static PublishPlan BuildRoute(IList<string> scenarioFiles, CancellationToken token = default)
+        {
+            if (scenarioFiles.Count == 0) throw new ArgumentException("シナリオを選んでください。");
+            var dirs = scenarioFiles.Select(f => Path.GetDirectoryName(Path.GetFullPath(f)).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+            if (dirs.Count > 1) throw new ArgumentException("シナリオは同じフォルダ(Scenarios)のものを選んでください。");
+            var plan = new PublishPlan { ScenariosRoot = dirs[0] };
+            var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" }; // シナリオそのもの(Scenarios 直下)
+            foreach (var f in scenarioFiles)
+            {
+                var root = NewScanner(token).ScanRoot(f);
+                plan.Roots.Add(root);
+                // 路線のフォルダ(Scenarios 直下の路線のパッケージのフォルダ)を自分のものとする
+                foreach (var r in root.DescendantsAndSelf().Where(n => n.RouteRoot != null))
+                {
+                    string rel = RelativeTo(r.RouteRoot, plan.ScenariosRoot);
+                    if (rel != null) own.Add(TopFolder(rel + "\\"));
+                }
+            }
+            foreach (var root in plan.Roots)
+                AddTree(plan, root, own, skipVehicles: true);
+            foreach (var top in own.Where(t => t.Length > 0))
+                AddUnreferenced(plan, Path.Combine(plan.ScenariosRoot, top), true);
+            AddUnreferenced(plan, plan.ScenariosRoot, false);
+            return plan;
+        }
+
+        /// <summary>路線のシナリオが使う車両(同じ車両は1つ)。</summary>
+        public static List<PublishVehicleChoice> VehiclesOf(PublishPlan plan)
+        {
+            var list = new List<PublishVehicleChoice>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var root in plan.Roots)
+                foreach (var v in root.DescendantsAndSelf().Where(n => RefScanner.IsLoadedVehicle(n) && n.Parent?.Kind == FileKind.Scenario))
+                {
+                    if (!seen.Add(v.FullPath)) continue;
+                    list.Add(new PublishVehicleChoice { Node = v, Rel = RelativeTo(v.FullPath, plan.ScenariosRoot) ?? v.FullPath });
+                }
+            return list;
+        }
+
+        /// <summary>選んだ車両を、車両を公開するときと同じ手順で加える。</summary>
+        public static void AddVehicles(PublishPlan plan, IEnumerable<PublishVehicleChoice> vehicles)
+        {
+            foreach (var c in vehicles.Where(x => x.Include))
+            {
+                var v = c.Node;
+                string folder = v.VehicleRoot ?? Path.GetDirectoryName(v.FullPath);
+                if (!IsUnder(folder, plan.ScenariosRoot))
+                {
+                    plan.Warnings.Add($"車両 {v.FullPath} は Scenarios の外にあるため含められません。");
+                    continue;
+                }
+                // シナリオのツリーの中の車両の部分は、途中で「(上で展開済み)」になっていることがあるので、車両だけを調べ直す
+                var root = NewScanner(default).ScanRoot(v.FullPath);
+                AddVehicle(plan, root, folder);
+                AddUnreferenced(plan, folder, true);
+                AddFolderChain(plan, RelativeTo(folder, plan.ScenariosRoot));
+            }
+        }
+
+        // ------------------------------------------------------------------
+        // 共通
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// ツリーのファイルを加える。Scenarios 直下のフォルダが own に無いものは外部(数だけ数える)。
+        /// skipVehicles なら、シナリオから読まれる車両の部分は飛ばす(車両は選んでから加える)。
+        /// </summary>
+        private static void AddTree(PublishPlan plan, RefNode node, HashSet<string> own, bool? skipVehicles)
+        {
+            if (skipVehicles == true && node.Kind == FileKind.Vehicle && node.Parent?.Kind == FileKind.Scenario) return;
+            if (node.Kind != FileKind.Folder && node.FullPath != null && node.FullPath.IndexOfAny(Path.GetInvalidPathChars()) < 0)
+            {
+                if (!node.Exists)
+                {
+                    string src = node.Parent != null ? $"(参照元: {Short(plan, node.Parent.FullPath)} {node.Line} 行目)" : "";
+                    AddWarning(plan, $"見つからないファイル: {Short(plan, node.FullPath)}{src}");
+                }
+                else
+                {
+                    string rel = RelativeTo(node.FullPath, plan.ScenariosRoot);
+                    if (rel == null)
+                        AddWarning(plan, $"Scenarios の外のファイル(含められません): {node.FullPath}");
+                    else if (!own.Contains(TopFolder(rel)))
+                    {
+                        string top = TopFolder(rel);
+                        var ext = plan.Externals.FirstOrDefault(e => e.Name.Equals(top, StringComparison.OrdinalIgnoreCase));
+                        if (ext == null) plan.Externals.Add(ext = new PublishExternal { Name = top });
+                        ext.Files++;
+                    }
+                    else
+                    {
+                        if (!plan.Items.TryGetValue(rel, out var item))
+                            plan.Items[rel] = item = new PublishItem { Source = node.FullPath, Rel = rel, Size = SizeOf(node.FullPath) };
+                        item.Referenced = true;
+                        item.Checked = true;
+                        if (node.Note != null && node.Note.StartsWith("式から推定")) item.Note = node.Note;
+                        if (node.Kind == FileKind.Model && node.Note != null && node.Note.Contains("テクスチャは未確認"))
+                            AddWarning(plan, $"テクスチャを確認できない .x(バイナリ形式など): {rel}(同じフォルダの画像が要るか確かめてください)");
+                    }
+                }
+            }
+            foreach (var c in node.Children) AddTree(plan, c, own, skipVehicles);
+        }
+
+        /// <summary>知らせるときのパス: Scenarios の中なら Scenarios からの相対パス(短くして読みやすく)。</summary>
+        private static string Short(PublishPlan plan, string path) => RelativeTo(path, plan.ScenariosRoot) ?? path;
+
+        private static void AddWarning(PublishPlan plan, string w)
+        {
+            if (!plan.Warnings.Contains(w)) plan.Warnings.Add(w);
+        }
+
+        /// <summary>フォルダの中の、読み込まれていないファイル(Readme など)を、チェックを外した状態で加える。</summary>
+        private static void AddUnreferenced(PublishPlan plan, string folder, bool recursive)
+        {
+            if (!Directory.Exists(folder)) return;
+            IEnumerable<string> files;
+            try { files = recursive ? EnumerateFiles(folder) : Directory.GetFiles(folder); }
+            catch (Exception) { return; }
+            foreach (var f in files)
+            {
+                string rel = RelativeTo(f, plan.ScenariosRoot);
+                if (rel == null || plan.Items.ContainsKey(rel)) continue;
+                plan.Items[rel] = new PublishItem { Source = f, Rel = rel, Size = SizeOf(f) };
+            }
+        }
+
+        /// <summary>Scenarios から車両フォルダまでの間のフォルダを、空でも作るフォルダとして加える。</summary>
+        private static void AddFolderChain(PublishPlan plan, string rel)
+        {
+            if (string.IsNullOrEmpty(rel)) return;
+            var parts = rel.Split('\\');
+            for (int i = 1; i <= parts.Length; i++) plan.Folders.Add(string.Join("\\", parts.Take(i)));
+        }
+
+        /// <summary>利用者が選んだファイルを、まとめ先の destRel(Scenarios からの相対パスのフォルダ。"" は Scenarios 直下)に加える。</summary>
+        public static PublishItem AddManualFile(PublishPlan plan, string file, string destRel)
+        {
+            string rel = string.IsNullOrEmpty(destRel) ? Path.GetFileName(file) : destRel.TrimEnd('\\') + "\\" + Path.GetFileName(file);
+            var item = new PublishItem { Source = Path.GetFullPath(file), Rel = rel, Manual = true, Checked = true, Size = SizeOf(file) };
+            plan.Items[rel] = item;
+            return item;
+        }
+
+        /// <summary>利用者が選んだフォルダを、中身ごと destRel の下に加える。加えた数を返す。</summary>
+        public static int AddManualFolder(PublishPlan plan, string folder, string destRel)
+        {
+            string name = new DirectoryInfo(folder).Name;
+            string baseRel = string.IsNullOrEmpty(destRel) ? name : destRel.TrimEnd('\\') + "\\" + name;
+            int n = 0;
+            plan.Folders.Add(baseRel);
+            foreach (var f in EnumerateFiles(folder))
+            {
+                string sub = RelativeTo(f, folder);
+                string rel = baseRel + "\\" + sub;
+                plan.Items[rel] = new PublishItem { Source = f, Rel = rel, Manual = true, Checked = true, Size = SizeOf(f) };
+                n++;
+            }
+            return n;
+        }
+
+        private static long SizeOf(string f)
+        {
+            try { return new FileInfo(f).Length; } catch (Exception) { return 0; }
+        }
+
+        // ------------------------------------------------------------------
+        // コピー
+        // ------------------------------------------------------------------
+
+        /// <summary>まとめ先の Scenarios フォルダ。</summary>
+        public static string OutputScenarios(string outputDir) => Path.Combine(outputDir, ScenariosFolderName);
+
+        /// <summary>まとめ先が使えるか(使えなければ理由)。元の Scenarios の中は不可。</summary>
+        public static string CheckOutput(PublishPlan plan, string outputDir)
+        {
+            if (string.IsNullOrWhiteSpace(outputDir)) return "まとめる先のフォルダを指定してください。";
+            string full = Path.GetFullPath(outputDir);
+            if (IsUnder(full, plan.ScenariosRoot) || IsUnder(plan.ScenariosRoot, full))
+                return "まとめる先に、元の Scenarios フォルダの中(またはそれを含むフォルダ)は使えません。";
+            return null;
+        }
+
+        /// <summary>まとめ先の Scenarios フォルダに、もうファイルがあるか。</summary>
+        public static bool OutputHasFiles(string outputDir)
+        {
+            string s = OutputScenarios(outputDir);
+            return Directory.Exists(s) && Directory.EnumerateFileSystemEntries(s).Any();
+        }
+
+        /// <summary>
+        /// チェックしたファイルを まとめ先\Scenarios\相対パス にコピーし、空のフォルダ(上の階層・「_が必要です」)を作る。
+        /// 同じ名前のファイルは上書きする。戻り値はコピーした数。
+        /// </summary>
+        public static int Copy(PublishPlan plan, string outputDir, IProgress<string> progress = null, CancellationToken token = default)
+        {
+            string err = CheckOutput(plan, outputDir);
+            if (err != null) throw new InvalidOperationException(err);
+            string outRoot = OutputScenarios(outputDir);
+            Directory.CreateDirectory(outRoot);
+            foreach (var d in plan.Folders) Directory.CreateDirectory(Path.Combine(outRoot, d));
+            foreach (var e in plan.Externals.Where(x => x.AddPlaceholder)) Directory.CreateDirectory(Path.Combine(outRoot, e.PlaceholderName));
+            int n = 0;
+            var items = plan.CheckedItems.OrderBy(i => i.Rel, StringComparer.OrdinalIgnoreCase).ToList();
+            foreach (var item in items)
+            {
+                token.ThrowIfCancellationRequested();
+                string dest = Path.Combine(outRoot, item.Rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                File.Copy(item.Source, dest, true);
+                n++;
+                if (progress != null && (n % 50 == 0 || n == items.Count)) progress.Report($"コピー中 {n} / {items.Count}");
+            }
+            return n;
+        }
+
+        /// <summary>まとめる内容の一覧(確認用・コマンドラインの出力)。</summary>
+        public static string Describe(PublishPlan plan)
+        {
+            var sb = new StringBuilder();
+            var chk = plan.CheckedItems.ToList();
+            sb.AppendLine($"元の Scenarios: {plan.ScenariosRoot}");
+            sb.AppendLine($"まとめるファイル: {chk.Count} 個({chk.Sum(i => i.Size) / 1024.0 / 1024.0:F1} MB)、読み込まれていないファイル(含めない) {plan.Items.Values.Count(i => !i.Checked)} 個");
+            sb.AppendLine();
+            sb.AppendLine("■ 外部(含めない)");
+            if (plan.Externals.Count == 0) sb.AppendLine("  ありません");
+            foreach (var e in plan.Externals.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
+                sb.AppendLine($"  {e.Name}(参照 {e.Files} 件)" + (e.AddPlaceholder ? $" → 空のフォルダ「{e.PlaceholderName}」を付ける" : ""));
+            sb.AppendLine();
+            sb.AppendLine("■ 知らせること");
+            if (plan.Warnings.Count == 0) sb.AppendLine("  ありません");
+            foreach (var w in plan.Warnings) sb.AppendLine("  ・" + w);
+            sb.AppendLine();
+            sb.AppendLine("■ ファイル([x] まとめる / [ ] 含めない)");
+            foreach (var i in plan.Items.Values.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase))
+                sb.AppendLine($"  [{(i.Checked ? "x" : " ")}] {i.Rel}" + (i.Manual ? "  (追加)" : !i.Referenced ? "  (読み込まれていない)" : "") + (i.Note != null ? "  " + i.Note : ""));
+            return sb.ToString();
+        }
+    }
+}

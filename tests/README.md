@@ -15,4 +15,6 @@ Visual Studio のテスト エクスプローラーでもそのまま実行で�
 
 対象: 文字コード判定（BveText）、PE 情報（PeInfo）、プラグイン設定ファイルの選択（RefScanner.SelectConfigFiles）、
 参照たどり（RefScanner）、気動車車両パックの同梱データ（DcPackData）、入っているパックの版の見分け（DcPackInstall）、
-概要の気動車パック欄の組み立て（DataSummary）、最新版への直し方（DcFixGuide。ファイルを書き換えないこと）。
+概要の気動車パック欄の組み立て（DataSummary）、最新版への直し方（DcFixGuide。ファイルを書き換えないこと）、
+マップの文と式の読み方（複数行の文・`+` でつないだ式・乱数で決まるファイル名）、公開用にまとめる（Publisher。含めるもの・外部・コピー）。
+ファイルを作って確かめるテストの一部は Windows でだけ動きます（それ以外ではすぐ終わります）。

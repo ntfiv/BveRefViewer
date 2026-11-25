@@ -225,6 +225,9 @@ namespace BveRefViewer
             btnRecent.Image = Glyph('\uE81C', Color.FromArgb(90, 90, 90));
             var btnReload = new ToolStripButton("再読み込み", Glyph('\uE72C', Color.FromArgb(0, 128, 0)));
             btnReload.Click += (s, e) => { if (currentFile != null) LoadFile(currentFile); };
+            // 公開用にまとめる(作者向け)。いま開いているファイルから始める
+            var btnPublish = new ToolStripButton("公開用にまとめる...", Glyph('', Color.FromArgb(160, 90, 0)));
+            btnPublish.Click += (s, e) => { using (var f = new PublishForm(currentFile)) f.ShowDialog(this); };
             var btnExpandAll = new ToolStripButton("すべて展開", Glyph('\uE70D', Color.FromArgb(0, 102, 204)));
             btnExpandAll.Click += (s, e) => { tree.BeginUpdate(); tree.ExpandAll(); tree.EndUpdate(); tree.SelectedNode?.EnsureVisible(); };
             var btnCollapse = new ToolStripButton("折りたたむ", Glyph('\uE70E', Color.FromArgb(0, 102, 204)));
@@ -244,7 +247,7 @@ namespace BveRefViewer
             };
 
             // 上: 1段目はファイルを開く操作、2段目はファイル欄(幅いっぱい)。下(ステータスバーの上): 表示の操作
-            toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload });
+            toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload, new ToolStripSeparator(), btnPublish });
             pathStrip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ファイル:", Glyph('\uE8A5', Color.FromArgb(90, 90, 90))), txtPath });
             pathStrip.Resize += (s, e) => FitPathBox();
             viewStrip.Items.AddRange(new ToolStripItem[]
@@ -601,6 +604,31 @@ namespace BveRefViewer
             if (dcVehicles == null || IsLoading) return;
             using (var f = new DcFixGuideForm(DcFixGuide.Build(dcVehicles)))
                 f.ShowDialog(this);
+        }
+
+        /// <summary>表示確認用(--shot): 公開用にまとめる画面を、いま開いているファイルから調べ終わってから撮る。</summary>
+        internal void ShowPublishForTest(string pngPath)
+        {
+            using (var f = new PublishForm(currentFile))
+            {
+                f.Shown += (s, e) =>
+                {
+                    var t = new System.Windows.Forms.Timer { Interval = 1500 };
+                    t.Tick += (s2, e2) =>
+                    {
+                        if (f.Busy) return; // 調べ終わるまで待つ
+                        t.Stop();
+                        using (var bmp = new Bitmap(f.Width, f.Height))
+                        {
+                            f.DrawToBitmap(bmp, new Rectangle(Point.Empty, f.Size));
+                            bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        f.Close();
+                    };
+                    t.Start();
+                };
+                f.ShowDialog(this);
+            }
         }
 
         /// <summary>表示確認用(--shot): 直し方の画面を開いて撮る。</summary>
