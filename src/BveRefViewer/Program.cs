@@ -87,6 +87,8 @@ namespace BveRefViewer
                         Application.DoEvents();
                         if (action == "dcguide") form.ShowDcFixGuideForTest(args[2]); // 直し方の画面を撮る
                         else if (action == "publish") form.ShowPublishForTest(args[2]); // 公開用にまとめる画面を撮る
+                        else if (action == "publish-during") form.ShowPublishForTest(args[2], "during"); // 調べている途中
+                        else if (action == "publish-cancel") form.ShowPublishForTest(args[2], "cancel"); // 途中でキャンセル
                         else form.SaveScreenshot(args[2]);
                         form.Close();
                     };

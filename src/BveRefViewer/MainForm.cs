@@ -607,16 +607,20 @@ namespace BveRefViewer
         }
 
         /// <summary>表示確認用(--shot): 公開用にまとめる画面を、いま開いているファイルから調べ終わってから撮る。</summary>
-        internal void ShowPublishForTest(string pngPath)
+        /// mode: null = 調べ終わってから、"during" = 調べている途中、"cancel" = 途中でキャンセルを押して止まってから。
+        internal void ShowPublishForTest(string pngPath, string mode = null)
         {
             using (var f = new PublishForm(currentFile))
             {
                 f.Shown += (s, e) =>
                 {
-                    var t = new System.Windows.Forms.Timer { Interval = 1500 };
+                    bool cancelled = false;
+                    var t = new System.Windows.Forms.Timer { Interval = mode == null ? 1500 : 200 };
                     t.Tick += (s2, e2) =>
                     {
-                        if (f.Busy) return; // 調べ終わるまで待つ
+                        if (mode == "cancel" && f.Busy && !cancelled) { f.CancelForTest(); cancelled = true; return; }
+                        if (mode == "during" ? !f.Busy : f.Busy) return; // 途中を撮るなら調べ始めるまで、それ以外は止まるまで待つ
+                        if (mode == "cancel" && !cancelled) return;
                         t.Stop();
                         using (var bmp = new Bitmap(f.Width, f.Height))
                         {

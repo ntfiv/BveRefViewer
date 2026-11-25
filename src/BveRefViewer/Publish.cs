@@ -154,8 +154,10 @@ namespace BveRefViewer
             }
         }
 
-        private static RefScanner NewScanner(CancellationToken token)
-            => new RefScanner { CheckTextures = true, Token = token }; // 公開するときはテクスチャも必要
+        private static RefScanner NewScanner(CancellationToken token, IProgress<ScanProgress> progress)
+            => new RefScanner { CheckTextures = true, Token = token, Progress = progress }; // 公開するときはテクスチャも必要
+
+        private static void Phase(IProgress<ScanProgress> progress, string text) => progress?.Report(new ScanProgress { Phase = text });
 
         // ------------------------------------------------------------------
         // 車両を公開する
@@ -165,21 +167,24 @@ namespace BveRefViewer
         /// 車両フォルダの下の車両ファイルをすべて調べ、まとめる内容を作る。
         /// scenariosRoot は車両フォルダの上にある Scenarios(FindScenariosRoot で見つからなければ利用者に聞いたもの)。
         /// </summary>
-        public static PublishPlan BuildVehicle(string vehicleFolder, string scenariosRoot, CancellationToken token = default)
+        public static PublishPlan BuildVehicle(string vehicleFolder, string scenariosRoot, CancellationToken token = default,
+                                               IProgress<ScanProgress> progress = null)
         {
             var plan = new PublishPlan { ScenariosRoot = Path.GetFullPath(scenariosRoot).TrimEnd('\\') };
             string folderRel = RelativeTo(vehicleFolder, plan.ScenariosRoot);
             if (folderRel == null) throw new ArgumentException("車両フォルダが Scenarios フォルダの中にありません。");
+            Phase(progress, "車両ファイルを探しています");
             var files = FindVehicleFiles(vehicleFolder, token);
             if (files.Count == 0) plan.Warnings.Add($"{vehicleFolder} の下に車両ファイル(BveTs Vehicle)がありません。");
             foreach (var f in files)
             {
-                var root = NewScanner(token).ScanRoot(f);
+                var root = NewScanner(token, progress).ScanRoot(f);
                 plan.Roots.Add(root);
                 AddVehicle(plan, root, vehicleFolder);
             }
-            AddUnreferenced(plan, vehicleFolder, true);
-            AddUnreferenced(plan, plan.ScenariosRoot, false); // Scenarios 直下の Readme など
+            Phase(progress, "読み込まれていないファイルを調べています");
+            AddUnreferenced(plan, vehicleFolder, true, token);
+            AddUnreferenced(plan, plan.ScenariosRoot, false, token); // Scenarios 直下の Readme など
             AddFolderChain(plan, folderRel);
             return plan;
         }
@@ -199,7 +204,8 @@ namespace BveRefViewer
         /// シナリオ(複数可)を調べる。Scenarios はシナリオのあるフォルダ(シナリオは Scenarios の直下に置く決まり)。
         /// 車両は含めない(含める車両を選んでから AddVehicles で加える)。
         /// </summary>
-        public static PublishPlan BuildRoute(IList<string> scenarioFiles, CancellationToken token = default)
+        public static PublishPlan BuildRoute(IList<string> scenarioFiles, CancellationToken token = default,
+                                             IProgress<ScanProgress> progress = null)
         {
             if (scenarioFiles.Count == 0) throw new ArgumentException("シナリオを選んでください。");
             var dirs = scenarioFiles.Select(f => Path.GetDirectoryName(Path.GetFullPath(f)).TrimEnd('\\')).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
@@ -208,7 +214,7 @@ namespace BveRefViewer
             var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" }; // シナリオそのもの(Scenarios 直下)
             foreach (var f in scenarioFiles)
             {
-                var root = NewScanner(token).ScanRoot(f);
+                var root = NewScanner(token, progress).ScanRoot(f);
                 plan.Roots.Add(root);
                 // 路線のフォルダ(Scenarios 直下の路線のパッケージのフォルダ)を自分のものとする
                 foreach (var r in root.DescendantsAndSelf().Where(n => n.RouteRoot != null))
@@ -219,9 +225,10 @@ namespace BveRefViewer
             }
             foreach (var root in plan.Roots)
                 AddTree(plan, root, own, skipVehicles: true);
+            Phase(progress, "読み込まれていないファイルを調べています");
             foreach (var top in own.Where(t => t.Length > 0))
-                AddUnreferenced(plan, Path.Combine(plan.ScenariosRoot, top), true);
-            AddUnreferenced(plan, plan.ScenariosRoot, false);
+                AddUnreferenced(plan, Path.Combine(plan.ScenariosRoot, top), true, token);
+            AddUnreferenced(plan, plan.ScenariosRoot, false, token);
             return plan;
         }
 
@@ -240,7 +247,8 @@ namespace BveRefViewer
         }
 
         /// <summary>選んだ車両を、車両を公開するときと同じ手順で加える。</summary>
-        public static void AddVehicles(PublishPlan plan, IEnumerable<PublishVehicleChoice> vehicles)
+        public static void AddVehicles(PublishPlan plan, IEnumerable<PublishVehicleChoice> vehicles, CancellationToken token = default,
+                                       IProgress<ScanProgress> progress = null)
         {
             foreach (var c in vehicles.Where(x => x.Include))
             {
@@ -252,9 +260,9 @@ namespace BveRefViewer
                     continue;
                 }
                 // シナリオのツリーの中の車両の部分は、途中で「(上で展開済み)」になっていることがあるので、車両だけを調べ直す
-                var root = NewScanner(default).ScanRoot(v.FullPath);
+                var root = NewScanner(token, progress).ScanRoot(v.FullPath);
                 AddVehicle(plan, root, folder);
-                AddUnreferenced(plan, folder, true);
+                AddUnreferenced(plan, folder, true, token);
                 AddFolderChain(plan, RelativeTo(folder, plan.ScenariosRoot));
             }
         }
@@ -272,7 +280,9 @@ namespace BveRefViewer
             if (skipVehicles == true && node.Kind == FileKind.Vehicle && node.Parent?.Kind == FileKind.Scenario) return;
             if (node.Kind != FileKind.Folder && node.FullPath != null && node.FullPath.IndexOfAny(Path.GetInvalidPathChars()) < 0)
             {
-                if (!node.Exists)
+                // .x のテクスチャが見つからないものは知らせない(大抵は、どの面にも使っていないマテリアルの画像)
+                if (!node.Exists && node.Parent?.Kind == FileKind.Model) { }
+                else if (!node.Exists)
                 {
                     string src = node.Parent != null ? $"(参照元: {Short(plan, node.Parent.FullPath)} {node.Line} 行目)" : "";
                     AddWarning(plan, $"見つからないファイル: {Short(plan, node.FullPath)}{src}");
@@ -313,14 +323,16 @@ namespace BveRefViewer
         }
 
         /// <summary>フォルダの中の、読み込まれていないファイル(Readme など)を、チェックを外した状態で加える。</summary>
-        private static void AddUnreferenced(PublishPlan plan, string folder, bool recursive)
+        private static void AddUnreferenced(PublishPlan plan, string folder, bool recursive, CancellationToken token)
         {
             if (!Directory.Exists(folder)) return;
             IEnumerable<string> files;
             try { files = recursive ? EnumerateFiles(folder) : Directory.GetFiles(folder); }
             catch (Exception) { return; }
+            int n = 0;
             foreach (var f in files)
             {
+                if ((++n & 255) == 0) token.ThrowIfCancellationRequested();
                 string rel = RelativeTo(f, plan.ScenariosRoot);
                 if (rel == null || plan.Items.ContainsKey(rel)) continue;
                 plan.Items[rel] = new PublishItem { Source = f, Rel = rel, Size = SizeOf(f) };
@@ -394,7 +406,7 @@ namespace BveRefViewer
         /// チェックしたファイルを まとめ先\Scenarios\相対パス にコピーし、空のフォルダ(上の階層・「_が必要です」)を作る。
         /// 同じ名前のファイルは上書きする。戻り値はコピーした数。
         /// </summary>
-        public static int Copy(PublishPlan plan, string outputDir, IProgress<string> progress = null, CancellationToken token = default)
+        public static int Copy(PublishPlan plan, string outputDir, IProgress<int> progress = null, CancellationToken token = default)
         {
             string err = CheckOutput(plan, outputDir);
             if (err != null) throw new InvalidOperationException(err);
@@ -411,7 +423,7 @@ namespace BveRefViewer
                 Directory.CreateDirectory(Path.GetDirectoryName(dest));
                 File.Copy(item.Source, dest, true);
                 n++;
-                if (progress != null && (n % 50 == 0 || n == items.Count)) progress.Report($"コピー中 {n} / {items.Count}");
+                if (progress != null && (n % 10 == 0 || n == items.Count)) progress.Report(n);
             }
             return n;
         }

@@ -37,6 +37,13 @@ namespace BveRefViewer
         private readonly Label lblSum = new Label { AutoSize = true, Margin = new Padding(12, 9, 12, 3) };
         private readonly Button btnPublish = new Button { Text = "まとめる", AutoSize = true, Enabled = false, Font = new Font("Yu Gothic UI", 9F, FontStyle.Bold) };
         private readonly Button btnClose = new Button { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.Cancel };
+        // 調べている・まとめているあいだだけ出す
+        private readonly ProgressBar progressBar = new ProgressBar
+        {
+            Width = 220, Height = 18, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Visible = false, Margin = new Padding(12, 9, 3, 3),
+        };
+        private readonly Button btnCancel = new Button { Text = "キャンセル", AutoSize = true, Visible = false };
+        private Stopwatch busyWatch;
 
         private PublishPlan plan;
         private string vehicleFolder;
@@ -46,6 +53,9 @@ namespace BveRefViewer
 
         /// <summary>調べている・コピーしている途中か(確認用の画面撮影で待つのに使う)。</summary>
         internal bool Busy { get; private set; }
+
+        /// <summary>確認用(--shot): キャンセルを押したのと同じ動作。</summary>
+        internal void CancelForTest() => btnCancel.PerformClick();
 
         private static readonly Color UnreferencedColor = Color.FromArgb(128, 128, 128);
         private static readonly Color ManualColor = Color.FromArgb(0, 90, 190);
@@ -103,7 +113,7 @@ namespace BveRefViewer
 
             // 下: 追加・まとめる
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), WrapContents = false };
-            bottom.Controls.AddRange(new Control[] { btnAddFile, btnAddFolder, lblSum, btnPublish, btnClose });
+            bottom.Controls.AddRange(new Control[] { btnAddFile, btnAddFolder, lblSum, progressBar, btnCancel, btnPublish, btnClose });
 
             Controls.Add(split);
             Controls.Add(top);
@@ -117,6 +127,12 @@ namespace BveRefViewer
             btnAddFile.Click += (s, e) => AddFiles();
             btnAddFolder.Click += (s, e) => AddFolder();
             btnPublish.Click += async (s, e) => await PublishAsync();
+            btnCancel.Click += (s, e) =>
+            {
+                cts?.Cancel();
+                btnCancel.Enabled = false;
+                lblStatus.Text = "キャンセルしています…";
+            };
             tree.AfterCheck += Tree_AfterCheck;
             lstExternal.ItemCheck += (s, e) =>
             {
@@ -144,8 +160,13 @@ namespace BveRefViewer
             {
                 rbVehicle.Checked = true;
                 // 車両フォルダ(参照の半数以上が収まるフォルダ)
-                var node = new RefScanner().ScanRoot(file);
-                vehicleFolder = node.VehicleRoot ?? Path.GetDirectoryName(file);
+                SetBusy(true, "車両フォルダを調べています…");
+                try
+                {
+                    var node = await Task.Run(() => new RefScanner().ScanRoot(file));
+                    vehicleFolder = node.VehicleRoot ?? Path.GetDirectoryName(file);
+                }
+                finally { SetBusy(false, null); }
                 txtTarget.Text = vehicleFolder;
                 await ScanAsync();
             }
@@ -228,11 +249,12 @@ namespace BveRefViewer
             cts = new CancellationTokenSource();
             var token = cts.Token;
             SetBusy(true, "調べています…(路線は数十秒かかることがあります)");
+            var sp = new Progress<ScanProgress>(ShowScanProgress);
             try
             {
                 var p = vehicle
-                    ? await Task.Run(() => Publisher.BuildVehicle(vehicleFolder, scenariosRoot, token), token)
-                    : await Task.Run(() => Publisher.BuildRoute(scenarioFiles, token), token);
+                    ? await Task.Run(() => Publisher.BuildVehicle(vehicleFolder, scenariosRoot, token, sp), token)
+                    : await Task.Run(() => Publisher.BuildRoute(scenarioFiles, token, sp), token);
                 if (!vehicle)
                 {
                     // 路線: シナリオが使う車両も含めるかを聞く
@@ -244,13 +266,16 @@ namespace BveRefViewer
                         if (ChooseVehicles(vehicles))
                         {
                             SetBusy(true, "車両を調べています…");
-                            await Task.Run(() => Publisher.AddVehicles(p, vehicles), token);
+                            await Task.Run(() => Publisher.AddVehicles(p, vehicles, token, sp), token);
                         }
                     }
                 }
                 SetPlan(p);
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                lblStatus.Text = "調べるのをキャンセルしました。" + (plan != null ? "(前に調べた内容のままです)" : "");
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "調べられませんでした: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
@@ -260,6 +285,17 @@ namespace BveRefViewer
             {
                 SetBusy(false, null);
             }
+        }
+
+        /// <summary>調べている途中の表示: 経過時間・読んだファイルと参照の数・いま読んでいるファイル。</summary>
+        private void ShowScanProgress(ScanProgress p)
+        {
+            if (!Busy) return;
+            double sec = busyWatch?.Elapsed.TotalSeconds ?? 0;
+            string what = p.Phase ?? $"ファイル {p.Files:#,0} 個 / 参照 {p.References:#,0} 件";
+            string cur = p.Current ?? "";
+            if (cur.Length > 60) cur = "…" + cur.Substring(cur.Length - 60);
+            lblStatus.Text = $"調べています… {sec:0.0} 秒   {what}   {cur}";
         }
 
         /// <summary>車両フォルダの上に「Scenarios」が無いとき、どのフォルダが Scenarios にあたるかを選んでもらう。</summary>
@@ -310,6 +346,14 @@ namespace BveRefViewer
         {
             Busy = busy;
             UseWaitCursor = busy;
+            progressBar.Visible = btnCancel.Visible = busy;
+            btnCancel.Enabled = busy;
+            if (busy)
+            {
+                progressBar.Style = ProgressBarStyle.Marquee;
+                busyWatch = Stopwatch.StartNew();
+            }
+            btnCancel.UseWaitCursor = false; // キャンセルは押せることが分かるように
             foreach (var c in new Control[] { rbVehicle, rbRoute, btnOut, btnTarget, btnScan, btnAddFile, btnAddFolder, btnPublish, tree })
                 c.Enabled = !busy;
             if (!busy)
@@ -525,8 +569,18 @@ namespace BveRefViewer
 
             cts = new CancellationTokenSource();
             var token = cts.Token;
-            var progress = new Progress<string>(s => lblStatus.Text = s);
+            int total = plan.CheckedItems.Count(), copied = 0;
+            var progress = new Progress<int>(n =>
+            {
+                if (!Busy) return;
+                copied = n;
+                progressBar.Value = Math.Min(n, progressBar.Maximum);
+                lblStatus.Text = $"まとめています… {n:#,0} / {total:#,0} 個";
+            });
             SetBusy(true, "まとめています…");
+            progressBar.Style = ProgressBarStyle.Continuous;
+            progressBar.Maximum = Math.Max(1, total);
+            progressBar.Value = 0;
             try
             {
                 int n = await Task.Run(() => Publisher.Copy(plan, outDir, progress, token), token);
@@ -538,7 +592,10 @@ namespace BveRefViewer
                     try { Process.Start("explorer.exe", "\"" + outScen + "\""); } catch (Exception) { }
                 }
             }
-            catch (OperationCanceledException) { }
+            catch (OperationCanceledException)
+            {
+                lblStatus.Text = $"まとめるのをキャンセルしました(コピーし終えた {copied:#,0} 個ほどは、まとめ先に残っています)。";
+            }
             catch (Exception ex)
             {
                 MessageBox.Show(this, "まとめられませんでした: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
