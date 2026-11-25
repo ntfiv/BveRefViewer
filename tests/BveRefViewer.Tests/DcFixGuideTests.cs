@@ -75,6 +75,8 @@ namespace BveRefViewer.Tests
         [Fact]
         public void MakeRelative_PointsFromSoundFolderToPack()
         {
+            // Windows のパス(C:\…)の扱いを確かめるので、Windows でだけ動かす(Linux では Path が「\」を区切りとみなさない)
+            if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)) return;
             // 音の設定に足す行: 車両の Sound.txt のフォルダから、パックの音を相対パスで指す
             string rel = DcFixGuide.MakeRelative(@"C:\S\ntfiv\train\JRW_DC120\ATS\PluginData\De1a",
                                                  @"C:\S\BveDcTrainPack-master\Sound\Brake\B3a\Exhaust.wav");
