@@ -352,6 +352,9 @@ namespace BveRefViewer
             s.Position = offset;
             var dec = StrictUtf8.GetDecoder();
             var buf = ChunkFor(s, offset);
+            // 検証は GetChars で行う(GetCharCount は、読む区切りをまたぐ文字の途中状態を持ち越さず、
+            // 区切りの次のバイトを不正と誤判定するため)。文字そのものは捨てる
+            var chars = new char[StrictUtf8.GetMaxCharCount(buf.Length)];
             bool ascii = true;
             try
             {
@@ -361,9 +364,9 @@ namespace BveRefViewer
                     if (!(s is MemoryStream)) IoStats.AddBytes(n);
                     token.ThrowIfCancellationRequested();
                     if (ascii) for (int i = 0; i < n; i++) if (buf[i] >= 0x80) { ascii = false; break; }
-                    if (!ascii) dec.GetCharCount(buf, 0, n, false); // 正しくなければ例外
+                    if (!ascii) dec.GetChars(buf, 0, n, chars, 0, false); // 正しくなければ例外
                 }
-                dec.GetCharCount(buf, 0, 0, true); // 最後の文字が途中で切れていないか
+                dec.GetChars(buf, 0, 0, chars, 0, true); // 最後の文字が途中で切れていないか
                 return (ascii, true);
             }
             catch (DecoderFallbackException)
@@ -378,6 +381,7 @@ namespace BveRefViewer
             s.Position = offset;
             var dec = StrictSjis.GetDecoder();
             var buf = ChunkFor(s, offset);
+            var chars = new char[StrictSjis.GetMaxCharCount(buf.Length)];
             try
             {
                 int n;
@@ -385,9 +389,9 @@ namespace BveRefViewer
                 {
                     if (!(s is MemoryStream)) IoStats.AddBytes(n);
                     token.ThrowIfCancellationRequested();
-                    dec.GetCharCount(buf, 0, n, false);
+                    dec.GetChars(buf, 0, n, chars, 0, false); // ScanUtf8 と同じく GetChars で検証する
                 }
-                dec.GetCharCount(buf, 0, 0, true);
+                dec.GetChars(buf, 0, 0, chars, 0, true);
                 return true;
             }
             catch (DecoderFallbackException)

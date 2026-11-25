@@ -115,6 +115,58 @@ namespace BveRefViewer.Tests
             using (var s = BveText.OpenLines(p)) Assert.NotNull(s.EncodingWarning);
         }
 
+        // 文字コードの自動判定は中身を 32KB ずつ調べて決める。区切りの境目で多バイト文字が割れるファイルでも、
+        // 正しい文字コードで読めること(Read と OpenLines の一致ではなく、判定結果そのもの)を確かめる。
+        // (以前は検証に GetCharCount を使っていて、境目で割れた文字を「不正」と誤判定し、
+        //  UTF-8 のファイルを Shift_JIS と決めて文字化けしていた)
+        private static string StraddleContent(string header, string jp)
+        {
+            // ヘッダー行の後ろを ASCII で埋め、最初の日本語の文字がバイト位置 32767 から始まる
+            // (UTF-8 では 32767〜32769、Shift_JIS では 32767〜32768 で、32KB の区切りをまたぐ)ようにする
+            int headerBytes = Encoding.UTF8.GetByteCount(header + "\n");
+            return header + "\n" + new string('a', 32767 - headerBytes) + jp + "\n" + jp + "\n";
+        }
+
+        [Fact]
+        public void Utf8NoDeclared_CharStraddlingScanBoundary_IsUtf8()
+        {
+            string jp = "日本語フォルダ\\日本語ファイル.x";
+            string p = Write("u8_straddle.txt", new UTF8Encoding(false).GetBytes(
+                StraddleContent("BveTs Structure List 2.00", jp)));
+            var whole = BveText.Read(p, int.MaxValue);
+            Assert.Equal(65001, whole.Encoding.CodePage);
+            Assert.Contains(jp, whole.Lines[1]);
+            using (var s = BveText.OpenLines(p))
+            {
+                Assert.Equal(65001, s.Encoding.CodePage);
+                Assert.Contains(jp, s.Lines.ToArray()[1]);
+            }
+        }
+
+        [Fact]
+        public void Utf8DeclaredSjis_CharStraddlingScanBoundary_WarnsAndReadsUtf8()
+        {
+            string jp = "日本語フォルダ\\日本語ファイル.x";
+            string p = Write("u8_straddle_decl.txt", new UTF8Encoding(false).GetBytes(
+                StraddleContent("BveTs Structure List 2.00:shift_jis", jp)));
+            var whole = BveText.Read(p, int.MaxValue);
+            Assert.Equal(65001, whole.Encoding.CodePage);
+            Assert.NotNull(whole.EncodingWarning);
+            Assert.Contains(jp, whole.Lines[1]);
+        }
+
+        [Fact]
+        public void SjisDeclaredUtf8_CharStraddlingScanBoundary_WarnsAndReadsSjis()
+        {
+            string jp = "日本語フォルダ\\日本語ファイル.x";
+            string p = Write("sjis_straddle_decl.txt", Sjis.GetBytes(
+                StraddleContent("BveTs Structure List 2.00:UTF-8", jp)));
+            var whole = BveText.Read(p, int.MaxValue);
+            Assert.Equal(932, whole.Encoding.CodePage);
+            Assert.NotNull(whole.EncodingWarning);
+            Assert.Contains(jp, whole.Lines[1]);
+        }
+
         [Fact]
         public void Cancel_StopsReading()
         {
