@@ -226,6 +226,7 @@ BveRefViewer.exe --shot <ファイル> <出力.png> [ファイル名の一部 �
       tab数字  その番号のタブ          during   読み込み中
       cancel   1秒後にキャンセル       reload-cancel  再読み込みしてキャンセル
       dcguide  直し方の画面            publish  公開用にまとめる画面(開いた車両・シナリオから)
+      about    バージョン情報の画面(後ろのウインドウのタイトルも写す)
 
 BveRefViewer.exe --dcguide <ファイル> <出力.txt> [--target 方式] [--ref 参考にする設定]
     最新版への直し方を書き出す(ファイルは書き換えない)

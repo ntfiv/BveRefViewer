@@ -51,6 +51,7 @@ namespace BveRefViewer
             //   summary: 「概要」タブを表示して撮る
             //   tab数字: その番号のタブ(0始まり。0=参照ツリー、2=一覧(車両)、3=一覧(路線))を表示して撮る
             //   reload-cancel: 読み込み完了後に再読み込みし、0.5秒後にキャンセルして撮る(前の表示が残るか)
+            //   about: バージョン情報の画面を開いて撮る(後ろのウインドウのタイトルも入れる)
             if (args.Length >= 3 && args[0] == "--shot")
             {
                 MainForm.TestMode = true;
@@ -90,6 +91,7 @@ namespace BveRefViewer
                         else if (action == "publish") form.ShowPublishForTest(args[2]); // 公開用にまとめる画面を撮る
                         else if (action == "publish-during") form.ShowPublishForTest(args[2], "during"); // 調べている途中
                         else if (action == "publish-cancel") form.ShowPublishForTest(args[2], "cancel"); // 途中でキャンセル
+                        else if (action == "about") form.ShowAboutForTest(args[2]); // バージョン情報の画面を撮る
                         else form.SaveScreenshot(args[2]);
                         form.Close();
                     };
@@ -101,7 +103,7 @@ namespace BveRefViewer
             // 想定外のエラーでもアプリごと落とさず、内容を表示して操作を続けられるようにする
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
             Application.ThreadException += (s, e) =>
-                MessageBox.Show("エラーが起きました:\r\n" + e.Exception.Message, "BVE 参照ファイルビューア",
+                MessageBox.Show("エラーが起きました:\r\n" + e.Exception.Message, AppInfo.Title,
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
             Application.Run(new MainForm(args.Length > 0 ? args[0] : null));
             return 0;

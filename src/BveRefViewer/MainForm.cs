@@ -143,7 +143,7 @@ namespace BveRefViewer
 
         public MainForm(string initialPath)
         {
-            Text = "BVE 参照ファイルビューア";
+            Text = AppInfo.Title;
             Size = new Size(1400, 860);
             StartPosition = FormStartPosition.CenterScreen;
             AllowDrop = true;
@@ -247,7 +247,13 @@ namespace BveRefViewer
             };
 
             // 上: 1段目はファイルを開く操作、2段目はファイル欄(幅いっぱい)。下(ステータスバーの上): 表示の操作
-            toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload, new ToolStripSeparator(), btnPublish });
+            // バージョン情報は右端に置く
+            var btnAbout = new ToolStripButton("バージョン情報", Glyph('', Color.FromArgb(90, 90, 90)))
+            {
+                Alignment = ToolStripItemAlignment.Right, ToolTipText = AppInfo.Name + " " + AppInfo.Version,
+            };
+            btnAbout.Click += (s, e) => AppInfo.ShowAbout(this);
+            toolStrip.Items.AddRange(new ToolStripItem[] { btnOpenFile, btnRecent, btnReload, new ToolStripSeparator(), btnPublish, btnAbout });
             pathStrip.Items.AddRange(new ToolStripItem[] { new ToolStripLabel("ファイル:", Glyph('\uE8A5', Color.FromArgb(90, 90, 90))), txtPath });
             pathStrip.Resize += (s, e) => FitPathBox();
             viewStrip.Items.AddRange(new ToolStripItem[]
@@ -480,7 +486,7 @@ namespace BveRefViewer
                 dcVehicles = result.dc;
                 currentFile = root.FullPath;
                 txtPath.Text = currentFile;
-                Text = "BVE 参照ファイルビューア - " + Path.GetFileName(currentFile);
+                Text = AppInfo.Title + " - " + Path.GetFileName(currentFile);
                 RebuildViews();
                 FillUnreferenced(result.unref);
                 ShowDataSummary();
@@ -872,6 +878,32 @@ namespace BveRefViewer
             var n = root?.DescendantsAndSelf().FirstOrDefault(
                 x => x.RawValue != null && x.RawValue.IndexOf(part, StringComparison.OrdinalIgnoreCase) >= 0);
             if (n != null) SelectInTree(n);
+        }
+
+        /// <summary>表示確認用(--shot): バージョン情報の画面と、タイトルバーを含むウインドウ全体を撮る。</summary>
+        internal void ShowAboutForTest(string pngPath)
+        {
+            using (var f = AppInfo.CreateAboutForm())
+            {
+                f.Shown += (s, e) =>
+                {
+                    var t = new System.Windows.Forms.Timer { Interval = 500 };
+                    t.Tick += (s2, e2) =>
+                    {
+                        t.Stop();
+                        // 後ろのウインドウのタイトル(バージョンが入る)も見えるように、両方が入る範囲を写す
+                        var r = Rectangle.Union(Bounds, f.Bounds);
+                        using (var bmp = new Bitmap(r.Width, r.Height))
+                        {
+                            using (var g = Graphics.FromImage(bmp)) g.CopyFromScreen(r.Location, Point.Empty, r.Size);
+                            bmp.Save(pngPath, System.Drawing.Imaging.ImageFormat.Png);
+                        }
+                        f.Close();
+                    };
+                    t.Start();
+                };
+                f.ShowDialog(this);
+            }
         }
 
         /// <summary>表示確認用: ウインドウの見た目をPNGに保存する(画面上の表示をそのまま写す)。</summary>

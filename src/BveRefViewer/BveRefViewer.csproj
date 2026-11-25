@@ -8,8 +8,14 @@
     <AssemblyName>BveRefViewer</AssemblyName>
     <RootNamespace>BveRefViewer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <Version>1.0.0</Version>
+    <!-- バージョンはここだけで決める(画面のタイトル・バージョン情報・exe のプロパティに出る)。公開するときに上げる -->
+    <Version>1.1.0</Version>
     <Product>BVE 参照ファイルビューア</Product>
+    <AssemblyTitle>BVE 参照ファイルビューア</AssemblyTitle>
+    <Description>BVE のシナリオ・車両ファイルから参照しているファイルをたどって表示するツール</Description>
+    <Authors>ntfiv</Authors>
+    <Company>ntfiv</Company>
+    <Copyright>Copyright (c) 2026 ntfiv</Copyright>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
