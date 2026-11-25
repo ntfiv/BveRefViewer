@@ -35,7 +35,8 @@ namespace BveRefViewer
             }
 
             // 「--publish vehicle 車両フォルダ 報告.txt [--out まとめ先] [--scenarios Scenariosフォルダ]」
-            // 「--publish route 報告.txt [--out まとめ先] [--with-vehicles] シナリオ…」: 公開用にまとめる内容を書き出す
+            // 「--publish route 報告.txt [--out まとめ先] [--with-vehicles [--found-vehicles]] シナリオ…」: 公開用にまとめる内容を書き出す
+            // (--found-vehicles は、車両フォルダにあるほかの車両ファイルも含める)
             // (--out を付けるとコピーもする。確認用。画面の「公開用にまとめる」と同じ既定のチェックでまとめる)
             if (args.Length >= 3 && args[0] == "--publish")
                 return PublishCli(args);
@@ -169,7 +170,17 @@ namespace BveRefViewer
             {
                 report = pos[1];
                 plan = Publisher.BuildRoute(pos.Skip(2).Select(Path.GetFullPath).ToList());
-                if (Array.IndexOf(args, "--with-vehicles") >= 0) Publisher.AddVehicles(plan, Publisher.VehiclesOf(plan));
+                if (Array.IndexOf(args, "--with-vehicles") >= 0)
+                {
+                    var vehicles = Publisher.VehiclesOf(plan);
+                    // --found-vehicles: 車両フォルダのほかの車両も含める(画面では既定でチェックを外している車両)
+                    if (Array.IndexOf(args, "--found-vehicles") >= 0)
+                    {
+                        Publisher.AddFoundVehicles(plan, vehicles);
+                        foreach (var v in vehicles) v.Include = true;
+                    }
+                    Publisher.AddVehicles(plan, vehicles);
+                }
                 plan.EndSession();
             }
             var sb = new StringBuilder(Publisher.Describe(plan));

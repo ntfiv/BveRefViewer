@@ -225,8 +225,8 @@ namespace BveRefViewer
             btnRecent.Image = Glyph('\uE81C', Color.FromArgb(90, 90, 90));
             var btnReload = new ToolStripButton("再読み込み", Glyph('\uE72C', Color.FromArgb(0, 128, 0)));
             btnReload.Click += (s, e) => { if (currentFile != null) LoadFile(currentFile); };
-            // 公開用にまとめる(作者向け)。いま開いているファイルから始める
-            var btnPublish = new ToolStripButton("公開用にまとめる...", Glyph('', Color.FromArgb(160, 90, 0)));
+            // 路線(シナリオ)/車両を公開用にまとめる(作者向け)。いま開いているファイルから始める
+            var btnPublish = new ToolStripButton(PublishForm.Title + "...", Glyph('', Color.FromArgb(160, 90, 0)));
             btnPublish.Click += (s, e) => { using (var f = new PublishForm(currentFile)) f.ShowDialog(this); };
             var btnExpandAll = new ToolStripButton("すべて展開", Glyph('\uE70D', Color.FromArgb(0, 102, 204)));
             btnExpandAll.Click += (s, e) => { ExpandAllNodes(); tree.SelectedNode?.EnsureVisible(); };

@@ -69,6 +69,37 @@ namespace BveRefViewer.Tests
         }
 
         [Fact]
+        public void Vehicle_DirectlyUnderScenarios_IsOwn()
+        {
+            // 車両フォルダが Scenarios(にあたるフォルダ)の直下にあるとき、車両フォルダ自身が外部にならない
+            // (Scenarios が無く、車両フォルダの1つ上を選んだとき。以前は何もチェックされなかった)
+            if (!OnWindows) return;
+            string root = Path.Combine(Scen, "me", "train");
+            var plan = Publisher.BuildVehicle(VehDir, root);
+            Assert.True(plan.Items[@"V\vehicle.txt"].Checked);
+            Assert.True(plan.Items[@"V\Panel\panel.txt"].Checked);
+            Assert.False(plan.Items[@"V\readme.txt"].Checked);
+            Assert.Empty(plan.Externals);
+            // 選んだフォルダの外のファイルは含められないことを知らせる
+            Assert.Contains(plan.Warnings, w => w.Contains("Scenarios の外のファイル") && w.EndsWith("sound.txt"));
+        }
+
+        [Fact]
+        public void AllWarnings_GuessedFiles_AreListedByName()
+        {
+            // マップの式から推定したファイルは、数の行に続けて1個ずつ名前と式を出す(「  」で始まる行)
+            var plan = new PublishPlan();
+            plan.Items[@"r\Map\b2.txt"] = new PublishItem { Rel = @"r\Map\b2.txt", Referenced = true, Checked = true, Note = "式から推定: 'b'+$x+'.txt'" };
+            plan.Items[@"r\Map\b1.txt"] = new PublishItem { Rel = @"r\Map\b1.txt", Referenced = true, Checked = true, Note = "式から推定: 'b'+$x+'.txt'" };
+            plan.Items[@"r\map.txt"] = new PublishItem { Rel = @"r\map.txt", Referenced = true, Checked = true };
+            var w = plan.AllWarnings();
+            Assert.Equal(3, w.Count);
+            Assert.Contains("2 個", w[0]);
+            Assert.Equal(@"  r\Map\b1.txt(式: 'b'+$x+'.txt')", w[1]);
+            Assert.Equal(@"  r\Map\b2.txt(式: 'b'+$x+'.txt')", w[2]);
+        }
+
+        [Fact]
         public void Copy_PutsCheckedFilesUnderScenarios()
         {
             if (!OnWindows) return;
@@ -99,6 +130,38 @@ namespace BveRefViewer.Tests
             var plan = Publisher.BuildVehicle(VehDir, Scen);
             Assert.NotNull(Publisher.CheckOutput(plan, Path.Combine(Scen, "out")));
             Assert.Null(Publisher.CheckOutput(plan, Path.Combine(dir, "out")));
+        }
+
+        [Fact]
+        public void FoundVehicles_SameFolder_AreOfferedUnchecked()
+        {
+            // シナリオは vehicle.txt だけを使う。同じ車両フォルダの vehicle2.txt は「見つけた車両」としてチェックなしで加わる
+            if (!OnWindows) return;
+            File.WriteAllText(Path.Combine(VehDir, "vehicle2.txt"), "BveTs Vehicle 2.00\nPanel = Panel\\panel.txt\n", Sjis);
+            string scenario = Path.Combine(Scen, "s.txt");
+            File.WriteAllText(scenario, "BveTs Scenario 2.00\nVehicle = me\\train\\V\\vehicle.txt\n", Sjis);
+
+            var plan = Publisher.BuildRoute(new[] { scenario });
+            var vehicles = Publisher.VehiclesOf(plan);
+            Assert.Single(vehicles);
+            Assert.Equal(1, Publisher.AddFoundVehicles(plan, vehicles));
+            Assert.Equal(2, vehicles.Count);
+            var found = vehicles[1];
+            Assert.True(found.Found);
+            Assert.False(found.Include);
+            Assert.EndsWith("vehicle2.txt", found.Rel);
+
+            // 既定のまま(見つけた車両は含めない)なら、vehicle2.txt は読み込まれていないファイルの扱い
+            Publisher.AddVehicles(plan, vehicles);
+            Assert.False(plan.Items[@"me\train\V\vehicle2.txt"].Checked);
+
+            // 含めると選んだら、まとめるファイルになる
+            var plan2 = Publisher.BuildRoute(new[] { scenario });
+            var v2 = Publisher.VehiclesOf(plan2);
+            Publisher.AddFoundVehicles(plan2, v2);
+            foreach (var v in v2) v.Include = true;
+            Publisher.AddVehicles(plan2, v2);
+            Assert.True(plan2.Items[@"me\train\V\vehicle2.txt"].Checked);
         }
 
         [Fact]

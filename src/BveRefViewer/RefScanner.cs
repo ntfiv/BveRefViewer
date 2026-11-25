@@ -1000,6 +1000,8 @@ namespace BveRefViewer
             var siblings = files
                 .Where(f => readsDetailModules && Path.GetFileName(f).Equals("detailmodules.txt", StringComparison.OrdinalIgnoreCase))
                 .Concat(configs)
+                // ats*.ini・*config*.ini は名前が DLL と対応していなくても、たいていはそのフォルダのプラグインの設定ファイル
+                .Concat(files.Where(IsFolderSettingsIni))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f => !DocFileRegex.IsMatch(Path.GetFileName(f)))
                 // 車両フォルダ直下にDLLを置いた場合、隣の車両ファイル等(BveTs形式)はプラグインの設定ではない
@@ -1065,6 +1067,18 @@ namespace BveRefViewer
             if (!ExtRegex.IsMatch(token)) return false;
             // "1.5e" のような数値は除外
             return !double.TryParse(token, out _);
+        }
+
+        /// <summary>
+        /// 「ats*.ini」(ats.ini・ats_setting.ini など)か「*config*.ini」(config.ini・PluginConfig.ini など)か。
+        /// DLL と同じフォルダにあれば、名前が DLL と対応していなくても、そのフォルダのプラグインの設定ファイルとみなす。
+        /// </summary>
+        internal static bool IsFolderSettingsIni(string path)
+        {
+            string name = Path.GetFileName(path);
+            if (!name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) return false;
+            return name.StartsWith("ats", StringComparison.OrdinalIgnoreCase)
+                || name.IndexOf("config", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
         /// <summary>

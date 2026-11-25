@@ -16,8 +16,11 @@ namespace BveRefViewer
     /// </summary>
     internal sealed class PublishForm : Form
     {
-        private readonly RadioButton rbVehicle = new RadioButton { Text = "車両を公開する", AutoSize = true, Checked = true, Margin = new Padding(3, 5, 12, 3) };
-        private readonly RadioButton rbRoute = new RadioButton { Text = "路線を公開する(車両も含められます)", AutoSize = true, Margin = new Padding(3, 5, 3, 3) };
+        /// <summary>画面の名前(ツールバーのボタンも同じ)。</summary>
+        internal const string Title = "路線(シナリオ)/車両を公開用にまとめる";
+
+        private readonly RadioButton rbVehicle = new RadioButton { Text = "車両をまとめる", AutoSize = true, Checked = true, Margin = new Padding(3, 5, 12, 3) };
+        private readonly RadioButton rbRoute = new RadioButton { Text = "路線(シナリオ)をまとめる(車両も含められます)", AutoSize = true, Margin = new Padding(3, 5, 3, 3) };
         private readonly TextBox txtOut = new TextBox { Dock = DockStyle.Fill };
         private readonly Button btnOut = new Button { Text = "参照...", AutoSize = true };
         private readonly TextBox txtTarget = new TextBox { Dock = DockStyle.Fill, ReadOnly = true };
@@ -25,8 +28,14 @@ namespace BveRefViewer
         private readonly Button btnScan = new Button { Text = "調べ直す", AutoSize = true, Enabled = false };
         private readonly Label lblStatus = new Label { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 6, 3, 3) };
 
-        private readonly TreeView tree = new TreeView { Dock = DockStyle.Fill, CheckBoxes = true, HideSelection = false };
+        private readonly PublishTree tree = new PublishTree { Dock = DockStyle.Fill, CheckBoxes = true, HideSelection = false };
         private readonly CheckedListBox lstExternal = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
+        // 除外されたファイル(フォルダにあるが読み込まれていないもの)。後からチェックを付けたものは青で「まとめる」と出す
+        private readonly ListBox lstExcluded = new ListBox
+        {
+            Dock = DockStyle.Fill, IntegralHeight = false, DrawMode = DrawMode.OwnerDrawFixed, HorizontalScrollbar = true,
+        };
+        private readonly GroupBox excludedBox = new GroupBox { Dock = DockStyle.Fill, Padding = new Padding(6) };
         private readonly TextBox txtWarnings = new TextBox
         {
             Dock = DockStyle.Fill, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Both, WordWrap = false,
@@ -34,13 +43,20 @@ namespace BveRefViewer
         };
         private readonly Button btnAddFile = new Button { Text = "ファイルを追加...", AutoSize = true, Enabled = false };
         private readonly Button btnAddFolder = new Button { Text = "フォルダを追加...", AutoSize = true, Enabled = false };
-        private readonly Label lblSum = new Label { AutoSize = true, Margin = new Padding(12, 9, 12, 3) };
-        private readonly Button btnPublish = new Button { Text = "まとめる", AutoSize = true, Enabled = false, Font = new Font("Yu Gothic UI", 9F, FontStyle.Bold) };
+        private readonly Label lblSum = new Label { AutoSize = true, Margin = new Padding(12, 3, 12, 3) };
+        private readonly Button btnPublish = new Button
+        {
+            Text = "まとめる", AutoSize = true, Enabled = false, Font = new Font("Yu Gothic UI", 10.5F, FontStyle.Bold),
+            MinimumSize = new Size(130, 36), Margin = new Padding(12, 3, 3, 3),
+        };
         private readonly Button btnClose = new Button { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.Cancel };
+        // 今後作る予定(今は押せない)
+        private readonly CheckBox chkOptimize = new CheckBox { Text = "ファイルを最適化する", AutoSize = true, Checked = false, Enabled = false, Margin = new Padding(12, 3, 3, 3) };
+        private readonly ToolTip toolTip = new ToolTip();
         // 調べている・まとめているあいだだけ出す
         private readonly ProgressBar progressBar = new ProgressBar
         {
-            Width = 220, Height = 18, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Visible = false, Margin = new Padding(12, 9, 3, 3),
+            Width = 220, Height = 18, Style = ProgressBarStyle.Marquee, MarqueeAnimationSpeed = 30, Visible = false, Margin = new Padding(12, 3, 3, 3),
         };
         private readonly Button btnCancel = new Button { Text = "キャンセル", AutoSize = true, Visible = false };
         private Stopwatch busyWatch;
@@ -63,7 +79,7 @@ namespace BveRefViewer
         /// <summary>initialFile: いま開いているファイル(車両ならその車両フォルダ、シナリオならそのシナリオを最初の対象にする)。</summary>
         public PublishForm(string initialFile = null)
         {
-            Text = "公開用にまとめる";
+            Text = Title;
             Size = new Size(1100, 760);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Yu Gothic UI", 9F);
@@ -95,25 +111,36 @@ namespace BveRefViewer
             top.SetColumnSpan(lblStatus, 3);
             lblStatus.Text = "まとめる先と対象を選んでください。まとめ先には「Scenarios」フォルダを作り、その中に元と同じ形で置きます。";
 
-            // 中: ツリー(左)と、外部・知らせること(右)
+            // 中: ツリー(左)と、外部・除外されたファイル・知らせること(右)
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
-            var treeBox = new GroupBox { Text = "まとめるファイル(灰色は読み込まれていないもの。必要ならチェックを付けてください)", Dock = DockStyle.Fill, Padding = new Padding(6) };
+            var treeBox = new GroupBox
+            {
+                Text = "まとめるファイル(灰色は読み込まれていないもの。フォルダ名をダブルクリックで中をすべてチェック)",
+                Dock = DockStyle.Fill, Padding = new Padding(6),
+            };
             treeBox.Controls.Add(tree);
             split.Panel1.Controls.Add(treeBox);
-            var right = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1 };
+            var right = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 3, ColumnCount = 1 };
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 25));
+            right.RowStyles.Add(new RowStyle(SizeType.Percent, 40));
             right.RowStyles.Add(new RowStyle(SizeType.Percent, 35));
-            right.RowStyles.Add(new RowStyle(SizeType.Percent, 65));
             var extBox = new GroupBox { Text = "外部(含めません。チェックすると「名前_が必要です」の空フォルダを付けます)", Dock = DockStyle.Fill, Padding = new Padding(6) };
             extBox.Controls.Add(lstExternal);
+            excludedBox.Controls.Add(lstExcluded);
             var warnBox = new GroupBox { Text = "確認してほしいこと", Dock = DockStyle.Fill, Padding = new Padding(6) };
             warnBox.Controls.Add(txtWarnings);
             right.Controls.Add(extBox, 0, 0);
-            right.Controls.Add(warnBox, 0, 1);
+            right.Controls.Add(excludedBox, 0, 1);
+            right.Controls.Add(warnBox, 0, 2);
             split.Panel2.Controls.Add(right);
+            ShowExcludedTitle(0);
 
-            // 下: 追加・まとめる
+            // 下: 追加・まとめる(縦は真ん中にそろえる。「まとめる」は大きめ)
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), WrapContents = false };
-            bottom.Controls.AddRange(new Control[] { btnAddFile, btnAddFolder, lblSum, progressBar, btnCancel, btnPublish, btnClose });
+            bottom.Controls.AddRange(new Control[] { btnAddFile, btnAddFolder, lblSum, progressBar, btnCancel, btnPublish, btnClose, chkOptimize });
+            foreach (Control c in bottom.Controls) c.Anchor = AnchorStyles.Left;
+            toolTip.SetToolTip(chkOptimize, "今後対応する予定です(今は選べません)");
+            toolTip.SetToolTip(lstExcluded, "フォルダにあるが、車両・路線から読み込まれていないファイル。\r\nツリーでチェックを付けたものは青で「まとめる」と出ます。");
 
             Controls.Add(split);
             Controls.Add(top);
@@ -135,6 +162,18 @@ namespace BveRefViewer
             };
             tree.AfterCheck += Tree_AfterCheck;
             tree.BeforeExpand += (s, e) => PopulateChildren(e.Node);
+            tree.FolderDoubleClick += CheckAllInFolder;
+            lstExcluded.ItemHeight = Math.Max(lstExcluded.ItemHeight, TextRenderer.MeasureText("あ", Font).Height + 2);
+            lstExcluded.DrawItem += LstExcluded_DrawItem;
+            lstExcluded.MouseDoubleClick += (s, e) =>
+            {
+                int i = lstExcluded.IndexFromPoint(e.Location);
+                if (i >= 0 && lstExcluded.Items[i] is PublishItem item) RevealFile(item);
+            };
+            lstExcluded.KeyDown += (s, e) =>
+            {
+                if (e.KeyCode == Keys.Enter && lstExcluded.SelectedItem is PublishItem item) { RevealFile(item); e.Handled = true; }
+            };
             lstExternal.ItemCheck += (s, e) =>
             {
                 if (lstExternal.Items[e.Index] is ExternalEntry x) x.Ext.AddPlaceholder = e.NewValue == CheckState.Checked;
@@ -184,24 +223,19 @@ namespace BveRefViewer
 
         private void ChooseOutput()
         {
-            using (var dlg = new FolderBrowserDialog { Description = "まとめる先のフォルダを選んでください(この中に「Scenarios」フォルダを作ります)", ShowNewFolderButton = true })
-            {
-                if (txtOut.Text.Length > 0 && Directory.Exists(txtOut.Text)) dlg.SelectedPath = txtOut.Text;
-                if (dlg.ShowDialog(this) == DialogResult.OK) txtOut.Text = dlg.SelectedPath;
-            }
+            string picked = FolderPicker.Show(this, "まとめる先のフォルダを選んでください(この中に「Scenarios」フォルダを作ります)",
+                                              txtOut.Text.Length > 0 && Directory.Exists(txtOut.Text) ? txtOut.Text : null);
+            if (picked != null) txtOut.Text = picked;
         }
 
         private async void ChooseTarget()
         {
             if (rbVehicle.Checked)
             {
-                using (var dlg = new FolderBrowserDialog { Description = "公開する車両のフォルダを選んでください(下にある車両ファイルをすべて調べます)" })
-                {
-                    if (vehicleFolder != null) dlg.SelectedPath = vehicleFolder;
-                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                    vehicleFolder = dlg.SelectedPath;
-                    txtTarget.Text = vehicleFolder;
-                }
+                string picked = FolderPicker.Show(this, "公開する車両のフォルダを選んでください(下にある車両ファイルをすべて調べます)", vehicleFolder);
+                if (picked == null) return;
+                vehicleFolder = picked;
+                txtTarget.Text = vehicleFolder;
             }
             else
             {
@@ -236,6 +270,7 @@ namespace BveRefViewer
             if (vehicle ? vehicleFolder == null : scenarioFiles.Count == 0) return;
 
             string scenariosRoot = null;
+            bool askedRoot = false;
             if (vehicle)
             {
                 // 車両フォルダの上の「Scenarios」。見つからなければ、どのフォルダが Scenarios にあたるかを聞く
@@ -244,6 +279,7 @@ namespace BveRefViewer
                 {
                     scenariosRoot = AskScenariosRoot(vehicleFolder);
                     if (scenariosRoot == null) return;
+                    askedRoot = true;
                 }
             }
 
@@ -253,15 +289,23 @@ namespace BveRefViewer
             var sp = new Progress<ScanProgress>(ShowScanProgress);
             try
             {
+                List<PublishVehicleChoice> vehicles = null;
                 var p = vehicle
                     ? await Task.Run(() => Publisher.BuildVehicle(vehicleFolder, scenariosRoot, token, sp), token)
-                    : await Task.Run(() => Publisher.BuildRoute(scenarioFiles, token, sp), token);
+                    : await Task.Run(() =>
+                    {
+                        var r = Publisher.BuildRoute(scenarioFiles, token, sp);
+                        // シナリオが使う車両と、その車両フォルダにあるほかの車両ファイル(既定は含めない)
+                        vehicles = Publisher.VehiclesOf(r);
+                        Publisher.AddFoundVehicles(r, vehicles, token, sp);
+                        return r;
+                    }, token);
                 if (!vehicle)
                 {
                     // 路線: シナリオが使う車両も含めるかを聞く
-                    var vehicles = Publisher.VehiclesOf(p);
-                    if (vehicles.Count > 0 &&
-                        MessageBox.Show(this, $"選んだシナリオは車両を {vehicles.Count} 両使っています。車両も含めますか?",
+                    int used = vehicles.Count(v => !v.Found);
+                    if (used > 0 &&
+                        MessageBox.Show(this, $"選んだシナリオは車両を {used} 両使っています。車両も含めますか?",
                             Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                     {
                         if (ChooseVehicles(vehicles))
@@ -272,6 +316,9 @@ namespace BveRefViewer
                     }
                 }
                 p.EndSession(); // 調べ終わった(車両を加えないときも)
+                if (askedRoot)
+                    p.Warnings.Insert(0, $"車両フォルダの上に「Scenarios」フォルダが無いため、選んだ {scenariosRoot} を Scenarios として扱っています" +
+                                         "(まとめ先の Scenarios フォルダには、この中と同じ形で置きます)");
                 SetPlan(p);
             }
             catch (OperationCanceledException)
@@ -306,35 +353,56 @@ namespace BveRefViewer
             MessageBox.Show(this, "車両フォルダの上に「Scenarios」という名前のフォルダが見つかりません。\r\n" +
                                   "次の画面で、Scenarios にあたるフォルダ(車両フォルダの上のフォルダ)を選んでください。",
                 Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            using (var dlg = new FolderBrowserDialog { Description = "Scenarios にあたるフォルダを選んでください(車両フォルダの上のフォルダ)", SelectedPath = Path.GetDirectoryName(folder) })
+            string start = Path.GetDirectoryName(folder);
+            string picked;
+            while ((picked = FolderPicker.Show(this, "Scenarios にあたるフォルダを選んでください(車両フォルダの上のフォルダ)", start)) != null)
             {
-                while (dlg.ShowDialog(this) == DialogResult.OK)
-                {
-                    if (Publisher.IsUnder(folder, dlg.SelectedPath) &&
-                        !string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), Path.GetFullPath(dlg.SelectedPath).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
-                        return dlg.SelectedPath;
-                    MessageBox.Show(this, "車両フォルダより上のフォルダを選んでください。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-                }
+                if (Publisher.IsUnder(folder, picked) &&
+                    !string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), Path.GetFullPath(picked).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
+                    return picked;
+                MessageBox.Show(this, "車両フォルダより上のフォルダを選んでください。", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                start = picked;
             }
             return null;
         }
 
-        /// <summary>含める車両を選ぶ(既定はすべて)。選んだらtrue。</summary>
+        /// <summary>
+        /// 含める車両を選ぶ。シナリオで使う車両はチェックを付け、同じ車両フォルダで見つけたほかの車両ファイルはチェックを外して並べる。
+        /// 選んだらtrue。
+        /// </summary>
         private bool ChooseVehicles(List<PublishVehicleChoice> vehicles)
         {
             using (var f = new Form
             {
-                Text = "含める車両を選んでください", Size = new Size(640, 360), StartPosition = FormStartPosition.CenterParent,
+                Text = "含める車両を選んでください", Size = new Size(720, 400), StartPosition = FormStartPosition.CenterParent,
                 MinimizeBox = false, MaximizeBox = false, ShowInTaskbar = false, Font = Font,
             })
             {
                 var list = new CheckedListBox { Dock = DockStyle.Fill, CheckOnClick = true, IntegralHeight = false };
-                foreach (var v in vehicles) list.Items.Add(v.Rel, true);
+                foreach (var v in vehicles)
+                    list.Items.Add(v.Rel + (v.Found ? "   (シナリオでは使っていない。同じ車両フォルダにあったもの)" : ""), v.Include);
+                bool anyFound = vehicles.Any(v => v.Found);
+                var note = new Label
+                {
+                    Dock = DockStyle.Top, AutoSize = false, Height = 44, Padding = new Padding(6, 6, 6, 4),
+                    Text = anyFound
+                        ? "シナリオで使う車両にチェックを付けています。同じ車両フォルダにあるほかの車両ファイルも並べました(含めるならチェックを付けてください)。"
+                        : "シナリオで使う車両です。",
+                };
                 var ok = new Button { Text = "OK", AutoSize = true, DialogResult = DialogResult.OK };
                 var cancel = new Button { Text = "含めない", AutoSize = true, DialogResult = DialogResult.Cancel };
-                var bar = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
-                bar.Controls.AddRange(new Control[] { cancel, ok });
+                var checkAll = new Button { Text = "すべてをチェック", AutoSize = true, Anchor = AnchorStyles.Left };
+                checkAll.Click += (s, e) => { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, true); };
+                // 左に「すべてをチェック」、右に OK・含めない
+                var bar = new TableLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, ColumnCount = 3, Padding = new Padding(6) };
+                bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+                bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                bar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+                bar.Controls.Add(checkAll, 0, 0);
+                bar.Controls.Add(ok, 1, 0);
+                bar.Controls.Add(cancel, 2, 0);
                 f.Controls.Add(list);
+                f.Controls.Add(note);
                 f.Controls.Add(bar);
                 f.AcceptButton = ok;
                 f.CancelButton = cancel;
@@ -356,7 +424,7 @@ namespace BveRefViewer
                 busyWatch = Stopwatch.StartNew();
             }
             btnCancel.UseWaitCursor = false; // キャンセルは押せることが分かるように
-            foreach (var c in new Control[] { rbVehicle, rbRoute, btnOut, btnTarget, btnScan, btnAddFile, btnAddFolder, btnPublish, tree })
+            foreach (var c in new Control[] { rbVehicle, rbRoute, btnOut, btnTarget, btnScan, btnAddFile, btnAddFolder, btnPublish, tree, lstExcluded })
                 c.Enabled = !busy;
             if (!busy)
             {
@@ -370,6 +438,37 @@ namespace BveRefViewer
         // ツリー
         // ------------------------------------------------------------------
 
+        /// <summary>
+        /// まとめるファイルのツリー。
+        ///   ・チェックボックスのダブルクリックは捨てる(TreeView は、チェックの表示と AfterCheck がずれることがある)。
+        ///   ・フォルダの名前・アイコンのダブルクリックは、開閉せずに FolderDoubleClick を出す。
+        /// </summary>
+        private sealed class PublishTree : TreeView
+        {
+            private const int WM_LBUTTONDBLCLK = 0x0203;
+
+            public event Action<TreeNode> FolderDoubleClick;
+
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == WM_LBUTTONDBLCLK)
+                {
+                    long lp = m.LParam.ToInt64();
+                    var hit = HitTest(new Point((short)(lp & 0xFFFF), (short)((lp >> 16) & 0xFFFF)));
+                    if (hit.Location == TreeViewHitTestLocations.StateImage) return;
+                    if (hit.Node != null && hit.Node.Tag is string &&
+                        (hit.Location == TreeViewHitTestLocations.Label || hit.Location == TreeViewHitTestLocations.Image))
+                    {
+                        var node = hit.Node;
+                        SelectedNode = node;
+                        BeginInvoke((Action)(() => FolderDoubleClick?.Invoke(node))); // マウスの処理が終わってから聞く
+                        return;
+                    }
+                }
+                base.WndProc(ref m);
+            }
+        }
+
         private sealed class ExternalEntry
         {
             public PublishExternal Ext;
@@ -382,11 +481,14 @@ namespace BveRefViewer
             lstExternal.Items.Clear();
             txtWarnings.Text = "";
             BuildTree();
+            FillExcluded();
             if (p == null) { UpdateSum(); return; }
             foreach (var e in p.Externals.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
                 lstExternal.Items.Add(new ExternalEntry { Ext = e }, e.AddPlaceholder);
             var warnings = p.AllWarnings();
-            txtWarnings.Text = warnings.Count == 0 ? "ありません" : string.Join("\r\n", warnings.Select(w => "・" + w));
+            // 「  」で始まる行は前の行の続き(推定したファイルの名前)なので、「・」を付けずに字下げする
+            txtWarnings.Text = warnings.Count == 0 ? "ありません"
+                : string.Join("\r\n", warnings.Select(w => w.StartsWith("  ") ? "    " + w.Substring(2) : "・" + w));
             int refd = p.Items.Values.Count(i => i.Referenced);
             int guessed = p.Items.Values.Count(i => i.Note != null);
             lblStatus.Text = $"元の Scenarios: {p.ScenariosRoot}   読み込まれるファイル {refd} 個" +
@@ -557,18 +659,123 @@ namespace BveRefViewer
                     SetChecked(f, e.Node.Checked);
                     ShowChecks(f);
                 }
-                for (var p = e.Node.Parent; p != null; p = p.Parent)
-                {
-                    if (!(p.Tag is string prel) || !folderEntries.TryGetValue(prel, out var pf)) continue;
-                    pf.Checked = pf.Folders.Any(x => x.Checked) || pf.Files.Any(x => x.Checked);
-                    p.Checked = pf.Checked;
-                }
+                RefreshAncestors(e.Node);
             }
             finally
             {
                 updatingChecks = false;
             }
             UpdateSum();
+            lstExcluded.Invalidate(); // 除外されたファイルの「まとめる」の表示
+        }
+
+        /// <summary>上のフォルダのチェックを、中にまとめるものが1つでもあるかに合わせる(updatingChecks の中で呼ぶ)。</summary>
+        private void RefreshAncestors(TreeNode node)
+        {
+            for (var p = node.Parent; p != null; p = p.Parent)
+            {
+                if (!(p.Tag is string prel) || !folderEntries.TryGetValue(prel, out var pf)) continue;
+                pf.Checked = pf.Folders.Any(x => x.Checked) || pf.Files.Any(x => x.Checked);
+                p.Checked = pf.Checked;
+            }
+        }
+
+        /// <summary>フォルダの名前をダブルクリック: 確かめてから、下のフォルダも含めて中のファイルをすべてチェックする。</summary>
+        private void CheckAllInFolder(TreeNode node)
+        {
+            if (Busy || plan == null || !(node.Tag is string rel) || !folderEntries.TryGetValue(rel, out var f)) return;
+            var files = new List<PublishItem>();
+            void Collect(FolderEntry x) { files.AddRange(x.Files); foreach (var sub in x.Folders) Collect(sub); }
+            Collect(f);
+            int off = files.Count(i => !i.Checked);
+            string path = rel.Length == 0 ? "Scenarios" : "Scenarios\\" + rel;
+            string detail = files.Count == 0 ? "(中にファイルはありません)"
+                : off == 0 ? $"(ファイル {files.Count:#,0} 個。すべてチェック済みです)"
+                : $"(ファイル {files.Count:#,0} 個のうち、チェックの無いもの {off:#,0} 個)";
+            if (MessageBox.Show(this, $"フォルダ内のすべてのファイルにチェックを入れますか?(以下のフォルダも含む)\r\n\r\n{path}\r\n{detail}",
+                    Text, MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                return;
+            updatingChecks = true;
+            tree.BeginUpdate();
+            try
+            {
+                SetChecked(f, true);
+                node.Checked = true;
+                ShowChecks(f);
+                RefreshAncestors(node);
+                node.Expand();
+            }
+            finally
+            {
+                tree.EndUpdate();
+                updatingChecks = false;
+            }
+            UpdateSum();
+            lstExcluded.Invalidate();
+        }
+
+        // ------------------------------------------------------------------
+        // 除外されたファイル
+        // ------------------------------------------------------------------
+
+        /// <summary>除外されたファイル(フォルダにあるが読み込まれていないもの。自分で追加したものは除く)の一覧を作り直す。</summary>
+        private void FillExcluded()
+        {
+            lstExcluded.BeginUpdate();
+            try
+            {
+                lstExcluded.Items.Clear();
+                lstExcluded.HorizontalExtent = 0;
+                if (plan == null) { ShowExcludedTitle(0); return; }
+                var list = plan.Items.Values.Where(i => !i.Referenced && !i.Manual)
+                    .OrderBy(i => i.Rel, StringComparer.OrdinalIgnoreCase).ToArray();
+                lstExcluded.Items.AddRange(list);
+                // 横に長いパスも見えるように(自分で描くので、横の長さは自分で決める)
+                int w = 0;
+                foreach (var i in list) w = Math.Max(w, TextRenderer.MeasureText(ExcludedText(i), lstExcluded.Font).Width);
+                lstExcluded.HorizontalExtent = w + 8;
+                ShowExcludedTitle(list.Length);
+            }
+            finally
+            {
+                lstExcluded.EndUpdate();
+            }
+        }
+
+        private void ShowExcludedTitle(int n) =>
+            excludedBox.Text = $"除外されたファイル {n:#,0} 個(ダブルクリックでツリーの場所へ)";
+
+        private static string ExcludedText(PublishItem item) => item.Checked ? item.Rel + "   (まとめる)" : item.Rel;
+
+        private void LstExcluded_DrawItem(object sender, DrawItemEventArgs e)
+        {
+            e.DrawBackground();
+            if (e.Index >= 0 && e.Index < lstExcluded.Items.Count && lstExcluded.Items[e.Index] is PublishItem item)
+            {
+                bool selected = (e.State & DrawItemState.Selected) != 0;
+                Color color = selected ? SystemColors.HighlightText : item.Checked ? ManualColor : SystemColors.WindowText;
+                var bounds = new Rectangle(e.Bounds.X + 2, e.Bounds.Y, Math.Max(e.Bounds.Width, lstExcluded.HorizontalExtent), e.Bounds.Height);
+                TextRenderer.DrawText(e.Graphics, ExcludedText(item), e.Font, bounds, color,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
+            e.DrawFocusRectangle();
+        }
+
+        /// <summary>ツリーでそのファイルを選んで見せる(上のフォルダのノードは、まだ作っていなければ作る)。</summary>
+        private void RevealFile(PublishItem item)
+        {
+            int i = item.Rel.LastIndexOf('\\');
+            if (!folderEntries.TryGetValue(i < 0 ? "" : item.Rel.Substring(0, i), out var f)) return;
+            var folderNode = NodeFor(f);
+            PopulateChildren(folderNode);
+            foreach (TreeNode c in folderNode.Nodes)
+            {
+                if (c.Tag != item) continue;
+                tree.SelectedNode = c;
+                c.EnsureVisible();
+                tree.Focus();
+                return;
+            }
         }
 
         private static void SetChecked(FolderEntry f, bool value)
@@ -620,6 +827,7 @@ namespace BveRefViewer
                 foreach (var f in dlg.FileNames) Publisher.AddManualFile(plan, f, dest);
             }
             BuildTree(dest);
+            FillExcluded(); // 同じ場所に追加したファイルは、除外されたファイルから外れる
             UpdateSum();
         }
 
@@ -627,12 +835,11 @@ namespace BveRefViewer
         {
             if (plan == null) return;
             string dest = SelectedFolderRel();
-            using (var dlg = new FolderBrowserDialog { Description = $"追加するフォルダを選んでください(中身ごと Scenarios\\{dest} に置きます)" })
-            {
-                if (dlg.ShowDialog(this) != DialogResult.OK) return;
-                Publisher.AddManualFolder(plan, dlg.SelectedPath, dest);
-            }
+            string picked = FolderPicker.Show(this, $"追加するフォルダを選んでください(中身ごと Scenarios\\{dest} に置きます)");
+            if (picked == null) return;
+            Publisher.AddManualFolder(plan, picked, dest);
             BuildTree(dest);
+            FillExcluded(); // 同じ場所に追加したファイルは、除外されたファイルから外れる
             UpdateSum();
         }
 

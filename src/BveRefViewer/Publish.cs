@@ -44,13 +44,18 @@ namespace BveRefViewer
         public string PlaceholderName => Name + "_が必要です";
     }
 
-    /// <summary>路線のシナリオが使う車両(「車両も含めますか?」で選ぶもの)。</summary>
+    /// <summary>路線のシナリオが使う車両と、その車両フォルダのほかの車両(「車両も含めますか?」で選ぶもの)。</summary>
     internal sealed class PublishVehicleChoice
     {
-        public RefNode Node;
+        /// <summary>車両ファイル。</summary>
+        public string VehicleFile;
+        /// <summary>車両フォルダ(この中の読み込まれていないファイルも一覧に加える)。</summary>
+        public string Folder;
         /// <summary>Scenarios からの相対パス。</summary>
         public string Rel;
         public bool Include = true;
+        /// <summary>シナリオでは使っておらず、同じ車両フォルダで見つけたもの(既定は含めない)。</summary>
+        public bool Found;
     }
 
     /// <summary>まとめる内容。</summary>
@@ -71,10 +76,24 @@ namespace BveRefViewer
         /// </summary>
         public readonly SortedSet<string> UncheckedModels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        /// <summary>知らせること(Warnings の後ろに、テクスチャを確認できない .x のまとめを1行足したもの)。</summary>
+        /// <summary>
+        /// 知らせること。Warnings の後ろに、マップの式から推定したファイルの名前(1行目に数、続けて1個ずつ)と、
+        /// テクスチャを確認できない .x のまとめ1行を足したもの。
+        /// 「  」(空白2つ)で始まる行は、前の行の続き(推定したファイルの名前)。
+        /// </summary>
         public List<string> AllWarnings()
         {
             var list = new List<string>(Warnings);
+            var guessed = Items.Values.Where(i => i.Note != null).OrderBy(i => i.Rel, StringComparer.OrdinalIgnoreCase).ToList();
+            if (guessed.Count > 0)
+            {
+                list.Add($"マップの式から推定したファイル {guessed.Count} 個(使われないものが混ざることがあります):");
+                foreach (var g in guessed)
+                {
+                    string expr = g.Note.StartsWith(Publisher.GuessedNotePrefix) ? g.Note.Substring(Publisher.GuessedNotePrefix.Length).Trim() : g.Note;
+                    list.Add($"  {g.Rel}(式: {expr})");
+                }
+            }
             if (UncheckedModels.Count == 1)
                 list.Add($"テクスチャを確認できない .x(バイナリ形式など): {UncheckedModels.Min}(同じフォルダの画像が要るか確かめてください)");
             else if (UncheckedModels.Count > 1)
@@ -222,7 +241,8 @@ namespace BveRefViewer
         /// <summary>車両のツリーのファイルを加える。車両フォルダと同じ Scenarios 直下のフォルダにあるものを含め、それ以外は外部とする。</summary>
         private static void AddVehicle(PublishPlan plan, RefNode vehicle, string vehicleFolder)
         {
-            string own = TopFolder(RelativeTo(vehicleFolder ?? vehicle.VehicleRoot ?? Path.GetDirectoryName(vehicle.FullPath), plan.ScenariosRoot) ?? "");
+            // 「\」を足してから最初のフォルダを取る(車両フォルダが Scenarios の直下のとき、そのフォルダ自身を自分のものにする)
+            string own = TopFolder((RelativeTo(vehicleFolder ?? vehicle.VehicleRoot ?? Path.GetDirectoryName(vehicle.FullPath), plan.ScenariosRoot) ?? "") + "\\");
             AddTree(plan, vehicle, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { own }, null);
         }
 
@@ -271,9 +291,42 @@ namespace BveRefViewer
                 foreach (var v in root.DescendantsAndSelf().Where(n => RefScanner.IsLoadedVehicle(n) && n.Parent?.Kind == FileKind.Scenario))
                 {
                     if (!seen.Add(v.FullPath)) continue;
-                    list.Add(new PublishVehicleChoice { Node = v, Rel = RelativeTo(v.FullPath, plan.ScenariosRoot) ?? v.FullPath });
+                    list.Add(new PublishVehicleChoice
+                    {
+                        VehicleFile = v.FullPath, Folder = v.VehicleRoot ?? Path.GetDirectoryName(v.FullPath),
+                        Rel = RelativeTo(v.FullPath, plan.ScenariosRoot) ?? v.FullPath,
+                    });
                 }
             return list;
+        }
+
+        /// <summary>
+        /// シナリオで使う車両の車両フォルダにある、ほかの車両ファイル(1M・2M のような別の編成など)を探して、
+        /// チェックを外した状態で vehicles の後ろに加える(含めるかは利用者が選ぶ)。加えた数を返す。
+        /// 車両フォルダが Scenarios そのもの・Scenarios の外のときは探さない(関係ない車両まで拾うため)。
+        /// </summary>
+        public static int AddFoundVehicles(PublishPlan plan, List<PublishVehicleChoice> vehicles, CancellationToken token = default,
+                                           IProgress<ScanProgress> progress = null)
+        {
+            var seen = new HashSet<string>(vehicles.Select(v => v.VehicleFile), StringComparer.OrdinalIgnoreCase);
+            var searched = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var found = new List<PublishVehicleChoice>();
+            foreach (var v in vehicles.ToList())
+            {
+                string folder = Path.GetFullPath(v.Folder).TrimEnd('\\');
+                if (string.IsNullOrEmpty(RelativeTo(folder, plan.ScenariosRoot)) || !searched.Add(folder)) continue;
+                Phase(progress, "車両フォルダのほかの車両を探しています");
+                foreach (var f in FindVehicleFiles(folder, token))
+                {
+                    if (!seen.Add(f)) continue;
+                    found.Add(new PublishVehicleChoice
+                    {
+                        VehicleFile = f, Folder = v.Folder, Rel = RelativeTo(f, plan.ScenariosRoot) ?? f, Include = false, Found = true,
+                    });
+                }
+            }
+            vehicles.AddRange(found.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase));
+            return found.Count;
         }
 
         /// <summary>選んだ車両を、車両を公開するときと同じ手順で加える。</summary>
@@ -282,15 +335,14 @@ namespace BveRefViewer
         {
             foreach (var c in vehicles.Where(x => x.Include))
             {
-                var v = c.Node;
-                string folder = v.VehicleRoot ?? Path.GetDirectoryName(v.FullPath);
+                string folder = c.Folder;
                 if (!IsUnder(folder, plan.ScenariosRoot))
                 {
-                    plan.Warnings.Add($"車両 {v.FullPath} は Scenarios の外にあるため含められません。");
+                    plan.Warnings.Add($"車両 {c.VehicleFile} は Scenarios の外にあるため含められません。");
                     continue;
                 }
                 // シナリオのツリーの中の車両の部分は、途中で「(上で展開済み)」になっていることがあるので、車両だけを調べ直す
-                var root = NewScanner(plan, token, progress).ScanRoot(v.FullPath);
+                var root = NewScanner(plan, token, progress).ScanRoot(c.VehicleFile);
                 AddVehicle(plan, root, folder);
                 AddUnreferenced(plan, folder, true, token);
                 AddFolderChain(plan, RelativeTo(folder, plan.ScenariosRoot));
@@ -336,7 +388,8 @@ namespace BveRefViewer
                             plan.Items[rel] = item = new PublishItem { Source = node.FullPath, Rel = rel, Size = SizeOf(node.FullPath) };
                         item.Referenced = true;
                         item.Checked = true;
-                        if (node.Note != null && node.Note.StartsWith("式から推定")) item.Note = node.Note;
+                        // 推定したファイルの印は「式から推定: 式」(マップ自身の「式から推定したファイル N 件」は対象外)
+                        if (node.Note != null && node.Note.StartsWith(GuessedNotePrefix)) item.Note = node.Note;
                         if (node.Kind == FileKind.Model && node.Note != null && node.Note.Contains("テクスチャは未確認"))
                             plan.UncheckedModels.Add(rel); // 知らせは1行にまとめる(PublishPlan.AllWarnings)
                     }
@@ -344,6 +397,9 @@ namespace BveRefViewer
             }
             foreach (var c in node.Children) AddTree(plan, c, own, skipVehicles);
         }
+
+        /// <summary>マップの式から推定したファイルに RefScanner が付ける補足の始まり。</summary>
+        internal const string GuessedNotePrefix = "式から推定:";
 
         /// <summary>知らせるときのパス: Scenarios の中なら Scenarios からの相対パス(短くして読みやすく)。</summary>
         private static string Short(PublishPlan plan, string path) => RelativeTo(path, plan.ScenariosRoot) ?? path;
@@ -479,7 +535,7 @@ namespace BveRefViewer
             sb.AppendLine("■ 知らせること");
             var warnings = plan.AllWarnings();
             if (warnings.Count == 0) sb.AppendLine("  ありません");
-            foreach (var w in warnings) sb.AppendLine("  ・" + w);
+            foreach (var w in warnings) sb.AppendLine(w.StartsWith("  ") ? "    " + w : "  ・" + w);
             sb.AppendLine();
             sb.AppendLine("■ ファイル([x] まとめる / [ ] 含めない)");
             foreach (var i in plan.Items.Values.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase))
