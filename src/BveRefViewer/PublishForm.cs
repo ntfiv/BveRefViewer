@@ -134,6 +134,7 @@ namespace BveRefViewer
                 lblStatus.Text = "キャンセルしています…";
             };
             tree.AfterCheck += Tree_AfterCheck;
+            tree.BeforeExpand += (s, e) => PopulateChildren(e.Node);
             lstExternal.ItemCheck += (s, e) =>
             {
                 if (lstExternal.Items[e.Index] is ExternalEntry x) x.Ext.AddPlaceholder = e.NewValue == CheckState.Checked;
@@ -384,7 +385,8 @@ namespace BveRefViewer
             if (p == null) { UpdateSum(); return; }
             foreach (var e in p.Externals.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase))
                 lstExternal.Items.Add(new ExternalEntry { Ext = e }, e.AddPlaceholder);
-            txtWarnings.Text = p.Warnings.Count == 0 ? "ありません" : string.Join("\r\n", p.Warnings.Select(w => "・" + w));
+            var warnings = p.AllWarnings();
+            txtWarnings.Text = warnings.Count == 0 ? "ありません" : string.Join("\r\n", warnings.Select(w => "・" + w));
             int refd = p.Items.Values.Count(i => i.Referenced);
             int guessed = p.Items.Values.Count(i => i.Note != null);
             lblStatus.Text = $"元の Scenarios: {p.ScenariosRoot}   読み込まれるファイル {refd} 個" +
@@ -392,6 +394,27 @@ namespace BveRefViewer
                              $"、読み込まれていないファイル {p.Items.Count - refd} 個";
             UpdateSum();
         }
+
+        /// <summary>
+        /// まとめる内容のフォルダ。ツリーのノードは開くときに作る(路線では1万個を超えるので、全部を先に作ると画面が長く止まる)ので、
+        /// 中身とチェックの状態はこちらで持つ。
+        /// </summary>
+        private sealed class FolderEntry
+        {
+            public string Rel;
+            public string Name;
+            public FolderEntry Parent;
+            public List<FolderEntry> Folders = new List<FolderEntry>();
+            public List<PublishItem> Files = new List<PublishItem>();
+            /// <summary>フォルダのチェック(中にまとめるファイルが1つでもあるか。フォルダごと切り替えたときはその値)。</summary>
+            public bool Checked;
+            /// <summary>作ったノード(まだ作っていなければ null)。</summary>
+            public TreeNode Node;
+        }
+
+        private readonly Dictionary<string, FolderEntry> folderEntries = new Dictionary<string, FolderEntry>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>まだ作っていない子の代わりに置くノードの印(開くと本当の子に置き換える)。</summary>
+        private static readonly object Placeholder = new object();
 
         /// <summary>まとめる内容をフォルダツリーにする(Scenarios が根)。</summary>
         private void BuildTree(string reveal = null)
@@ -401,42 +424,48 @@ namespace BveRefViewer
             try
             {
                 tree.Nodes.Clear();
+                folderEntries.Clear();
                 if (plan == null) return;
-                var rootNode = new TreeNode("Scenarios") { Tag = "" };
-                tree.Nodes.Add(rootNode);
-                var folders = new Dictionary<string, TreeNode>(StringComparer.OrdinalIgnoreCase) { [""] = rootNode };
+                var root = new FolderEntry { Rel = "", Name = "Scenarios" };
+                folderEntries[""] = root;
 
-                TreeNode Folder(string rel)
+                FolderEntry Folder(string rel)
                 {
-                    if (folders.TryGetValue(rel, out var n)) return n;
+                    if (folderEntries.TryGetValue(rel, out var f)) return f;
                     int i = rel.LastIndexOf('\\');
                     var parent = Folder(i < 0 ? "" : rel.Substring(0, i));
-                    n = new TreeNode(i < 0 ? rel : rel.Substring(i + 1)) { Tag = rel };
-                    parent.Nodes.Add(n);
-                    folders[rel] = n;
-                    return n;
+                    f = new FolderEntry { Rel = rel, Name = i < 0 ? rel : rel.Substring(i + 1), Parent = parent };
+                    parent.Folders.Add(f);
+                    folderEntries[rel] = f;
+                    return f;
                 }
 
                 foreach (var f in plan.Folders) Folder(f);
+                // パスの順にたどる(大文字・小文字だけ違う書き方があるとき、フォルダの名前は先に出てきた方で表示する)
                 foreach (var item in plan.Items.Values.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase))
                 {
                     int i = item.Rel.LastIndexOf('\\');
-                    var parent = Folder(i < 0 ? "" : item.Rel.Substring(0, i));
-                    var n = new TreeNode(Path.GetFileName(item.Rel) + (item.Note != null ? "   (式から推定)" : "") + (item.Manual ? "   (追加)" : ""))
-                    {
-                        Tag = item,
-                        Checked = item.Checked,
-                        ForeColor = item.Manual ? ManualColor : item.Referenced ? SystemColors.WindowText : UnreferencedColor,
-                    };
-                    parent.Nodes.Add(n);
+                    Folder(i < 0 ? "" : item.Rel.Substring(0, i)).Files.Add(item);
                 }
-                // フォルダは中身を先に、ファイルを後に並べる
-                SortFolders(rootNode);
-                RefreshFolderChecks(rootNode);
+                // フォルダは中身を先に、ファイルを後に、それぞれ表示する名前の順に並べる
+                foreach (var f in folderEntries.Values)
+                {
+                    f.Folders = f.Folders.OrderBy(x => x.Name, StringComparer.OrdinalIgnoreCase).ToList();
+                    f.Files = f.Files.OrderBy(FileText, StringComparer.OrdinalIgnoreCase).ToList();
+                }
+                RefreshFolderChecks(root);
+                var rootNode = MakeFolderNode(root);
+                tree.Nodes.Add(rootNode);
                 rootNode.Expand();
                 // 車両・路線のフォルダまで開く(読み込まれるファイルのあるフォルダの、1つ上まで)
-                foreach (TreeNode n in rootNode.Nodes) ExpandToContent(n, 0);
-                if (reveal != null && folders.TryGetValue(reveal, out var rv)) { rv.Expand(); tree.SelectedNode = rv; rv.EnsureVisible(); }
+                foreach (var f in root.Folders) ExpandToContent(f, 0);
+                if (reveal != null && folderEntries.TryGetValue(reveal, out var rv))
+                {
+                    var n = NodeFor(rv);
+                    n.Expand();
+                    tree.SelectedNode = n;
+                    n.EnsureVisible();
+                }
                 else tree.SelectedNode = rootNode;
             }
             finally
@@ -446,33 +475,72 @@ namespace BveRefViewer
             }
         }
 
-        private static void SortFolders(TreeNode node)
+        private static string FileText(PublishItem item) =>
+            Path.GetFileName(item.Rel) + (item.Note != null ? "   (式から推定)" : "") + (item.Manual ? "   (追加)" : "");
+
+        private TreeNode MakeFolderNode(FolderEntry f)
         {
-            var list = node.Nodes.Cast<TreeNode>().ToList();
-            var ordered = list.Where(n => n.Tag is string).OrderBy(n => n.Text, StringComparer.OrdinalIgnoreCase)
-                              .Concat(list.Where(n => !(n.Tag is string)).OrderBy(n => n.Text, StringComparer.OrdinalIgnoreCase)).ToList();
-            node.Nodes.Clear();
-            foreach (var n in ordered) { node.Nodes.Add(n); SortFolders(n); }
+            var n = new TreeNode(f.Name) { Tag = f.Rel, Checked = f.Checked };
+            if (f.Folders.Count + f.Files.Count > 0) n.Nodes.Add(new TreeNode { Tag = Placeholder }); // 開けることを示す
+            f.Node = n;
+            return n;
+        }
+
+        private static TreeNode MakeFileNode(PublishItem item) => new TreeNode(FileText(item))
+        {
+            Tag = item,
+            Checked = item.Checked,
+            ForeColor = item.Manual ? ManualColor : item.Referenced ? SystemColors.WindowText : UnreferencedColor,
+        };
+
+        /// <summary>フォルダを開くときに、子のノードを作る(まだ作っていなければ)。</summary>
+        private void PopulateChildren(TreeNode node)
+        {
+            if (node.Nodes.Count != 1 || node.Nodes[0].Tag != Placeholder) return;
+            if (!(node.Tag is string rel) || !folderEntries.TryGetValue(rel, out var f)) return;
+            bool was = updatingChecks;
+            updatingChecks = true; // チェックを付けたノードを足すだけなので、切り替えの処理は動かさない
+            tree.BeginUpdate();
+            try
+            {
+                var list = new List<TreeNode>(f.Folders.Count + f.Files.Count);
+                foreach (var sub in f.Folders) list.Add(MakeFolderNode(sub));
+                foreach (var item in f.Files) list.Add(MakeFileNode(item));
+                node.Nodes.Clear();
+                node.Nodes.AddRange(list.ToArray());
+            }
+            finally
+            {
+                tree.EndUpdate();
+                updatingChecks = was;
+            }
+        }
+
+        /// <summary>フォルダのノード(上のフォルダから順に、まだ作っていなければ作る)。</summary>
+        private TreeNode NodeFor(FolderEntry f)
+        {
+            if (f.Node != null) return f.Node;
+            PopulateChildren(NodeFor(f.Parent));
+            return f.Node;
         }
 
         /// <summary>ファイルを直接持たないフォルダが続くあいだは開く(Scenarios\作者名\train\車両 のような所を一目で見せる)。</summary>
-        private static void ExpandToContent(TreeNode node, int depth)
+        private void ExpandToContent(FolderEntry f, int depth)
         {
-            if (!(node.Tag is string) || depth > 6) return;
-            bool hasFiles = node.Nodes.Cast<TreeNode>().Any(n => !(n.Tag is string));
-            if (!node.Checked) return; // 何もまとめないフォルダは閉じておく
-            node.Expand();
-            if (hasFiles) return;
-            foreach (TreeNode c in node.Nodes) ExpandToContent(c, depth + 1);
+            if (depth > 6) return;
+            if (!f.Checked) return; // 何もまとめないフォルダは閉じておく
+            NodeFor(f).Expand();
+            if (f.Files.Count > 0) return;
+            foreach (var sub in f.Folders) ExpandToContent(sub, depth + 1);
         }
 
         /// <summary>フォルダのチェックを、中にまとめるファイルが1つでもあるかに合わせる。</summary>
-        private static bool RefreshFolderChecks(TreeNode node)
+        private static bool RefreshFolderChecks(FolderEntry f)
         {
-            if (!(node.Tag is string)) return node.Checked;
             bool any = false;
-            foreach (TreeNode c in node.Nodes) any |= RefreshFolderChecks(c);
-            node.Checked = any;
+            foreach (var sub in f.Folders) any |= RefreshFolderChecks(sub);
+            foreach (var item in f.Files) any |= item.Checked;
+            f.Checked = any;
             return any;
         }
 
@@ -483,9 +551,18 @@ namespace BveRefViewer
             try
             {
                 if (e.Node.Tag is PublishItem item) item.Checked = e.Node.Checked;
-                else SetChecked(e.Node, e.Node.Checked); // フォルダ: 中のファイルをまとめて切り替える
+                else if (e.Node.Tag is string rel && folderEntries.TryGetValue(rel, out var f))
+                {
+                    // フォルダ: 中のファイルをまとめて切り替え、作ってあるノードの表示も合わせる
+                    SetChecked(f, e.Node.Checked);
+                    ShowChecks(f);
+                }
                 for (var p = e.Node.Parent; p != null; p = p.Parent)
-                    p.Checked = p.Nodes.Cast<TreeNode>().Any(n => n.Checked);
+                {
+                    if (!(p.Tag is string prel) || !folderEntries.TryGetValue(prel, out var pf)) continue;
+                    pf.Checked = pf.Folders.Any(x => x.Checked) || pf.Files.Any(x => x.Checked);
+                    p.Checked = pf.Checked;
+                }
             }
             finally
             {
@@ -494,13 +571,21 @@ namespace BveRefViewer
             UpdateSum();
         }
 
-        private static void SetChecked(TreeNode node, bool value)
+        private static void SetChecked(FolderEntry f, bool value)
         {
-            foreach (TreeNode c in node.Nodes)
+            f.Checked = value;
+            foreach (var item in f.Files) item.Checked = value;
+            foreach (var sub in f.Folders) SetChecked(sub, value);
+        }
+
+        /// <summary>作ってあるノードのチェックを、持っている状態に合わせる。</summary>
+        private void ShowChecks(FolderEntry f)
+        {
+            if (f.Node == null) return;
+            foreach (TreeNode c in f.Node.Nodes)
             {
-                c.Checked = value;
-                if (c.Tag is PublishItem item) item.Checked = value;
-                else SetChecked(c, value);
+                if (c.Tag is PublishItem item) c.Checked = item.Checked;
+                else if (c.Tag is string rel && folderEntries.TryGetValue(rel, out var sub)) { c.Checked = sub.Checked; ShowChecks(sub); }
             }
         }
 

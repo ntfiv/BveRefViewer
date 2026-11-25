@@ -65,6 +65,23 @@ namespace BveRefViewer
         public readonly HashSet<string> Folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         /// <summary>見つからないファイル・Scenarios の外のファイルなど、作者に知らせること。</summary>
         public readonly List<string> Warnings = new List<string>();
+        /// <summary>
+        /// テクスチャを確認できない .x(バイナリ形式など。Scenarios からの相対パス)。
+        /// 調べようがないので、知らせは1つずつではなく1行にまとめる(AllWarnings)。
+        /// </summary>
+        public readonly SortedSet<string> UncheckedModels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>知らせること(Warnings の後ろに、テクスチャを確認できない .x のまとめを1行足したもの)。</summary>
+        public List<string> AllWarnings()
+        {
+            var list = new List<string>(Warnings);
+            if (UncheckedModels.Count == 1)
+                list.Add($"テクスチャを確認できない .x(バイナリ形式など): {UncheckedModels.Min}(同じフォルダの画像が要るか確かめてください)");
+            else if (UncheckedModels.Count > 1)
+                list.Add($"テクスチャを確認できない .x(バイナリ形式など)が {UncheckedModels.Count} 個あります(例: {UncheckedModels.Min})。同じフォルダの画像が要るか確かめてください");
+            return list;
+        }
+
         /// <summary>調べたシナリオ・車両のツリー(画面の「車両も含めますか?」と確認用)。</summary>
         public readonly List<RefNode> Roots = new List<RefNode>();
         /// <summary>
@@ -321,7 +338,7 @@ namespace BveRefViewer
                         item.Checked = true;
                         if (node.Note != null && node.Note.StartsWith("式から推定")) item.Note = node.Note;
                         if (node.Kind == FileKind.Model && node.Note != null && node.Note.Contains("テクスチャは未確認"))
-                            AddWarning(plan, $"テクスチャを確認できない .x(バイナリ形式など): {rel}(同じフォルダの画像が要るか確かめてください)");
+                            plan.UncheckedModels.Add(rel); // 知らせは1行にまとめる(PublishPlan.AllWarnings)
                     }
                 }
             }
@@ -460,8 +477,9 @@ namespace BveRefViewer
                 sb.AppendLine($"  {e.Name}(参照 {e.Files} 件)" + (e.AddPlaceholder ? $" → 空のフォルダ「{e.PlaceholderName}」を付ける" : ""));
             sb.AppendLine();
             sb.AppendLine("■ 知らせること");
-            if (plan.Warnings.Count == 0) sb.AppendLine("  ありません");
-            foreach (var w in plan.Warnings) sb.AppendLine("  ・" + w);
+            var warnings = plan.AllWarnings();
+            if (warnings.Count == 0) sb.AppendLine("  ありません");
+            foreach (var w in warnings) sb.AppendLine("  ・" + w);
             sb.AppendLine();
             sb.AppendLine("■ ファイル([x] まとめる / [ ] 含めない)");
             foreach (var i in plan.Items.Values.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase))

@@ -100,5 +100,26 @@ namespace BveRefViewer.Tests
             Assert.NotNull(Publisher.CheckOutput(plan, Path.Combine(Scen, "out")));
             Assert.Null(Publisher.CheckOutput(plan, Path.Combine(dir, "out")));
         }
+
+        [Fact]
+        public void AllWarnings_UncheckedModels_AreOneLine()
+        {
+            // テクスチャを確認できない .x は、1つなら名前を、2つ以上なら数と例を1行で知らせる(ほかの知らせの後ろ)
+            var plan = new PublishPlan();
+            plan.Warnings.Add("見つからないファイル: a.x");
+            Assert.Single(plan.AllWarnings());
+
+            plan.UncheckedModels.Add(@"r\b.x");
+            Assert.Contains(@"r\b.x", plan.AllWarnings()[1]);
+
+            plan.UncheckedModels.Add(@"r\a.x");
+            plan.UncheckedModels.Add(@"R\A.x"); // 大文字・小文字だけ違うものは同じファイル
+            var w = plan.AllWarnings();
+            Assert.Equal(2, w.Count);
+            Assert.Equal("見つからないファイル: a.x", w[0]);
+            Assert.Contains("2 個", w[1]);
+            Assert.Contains(@"例: r\a.x", w[1]);
+            Assert.Single(plan.Warnings); // 元の知らせの一覧は変えない
+        }
     }
 }
