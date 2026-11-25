@@ -112,7 +112,9 @@ namespace BveRefViewer
         /// <summary>この大きさまでのファイルは、まとめて読んでから調べる(ファイルを開いて読む回数を減らすため)。</summary>
         private const int SmallFileBytes = 1024 * 1024;
 
-        public static BveTextFile Read(string path, int maxBytes = 4 * 1024 * 1024)
+        public static BveTextFile Read(string path, int maxBytes = 4 * 1024 * 1024) => ReadCore(path, maxBytes, false);
+
+        private static BveTextFile ReadCore(string path, int maxBytes, bool headerOnly)
         {
             byte[] bytes;
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
@@ -130,6 +132,7 @@ namespace BveRefViewer
                 // (そのままだとUTF-8として読めずShift_JISと誤判定してしまう)
                 if (len < fs.Length) bytes = TrimPartialUtf8(bytes);
             }
+            if (headerOnly) IoStats.AddHeader(); else IoStats.AddText(bytes.Length);
             return Decode(bytes);
         }
 
@@ -189,6 +192,11 @@ namespace BveRefViewer
                     }
                     s.Dispose();
                     s = new MemoryStream(bytes, 0, read, false, true); // 最後の true: 行に分けるとき中の配列を直接使う
+                    IoStats.AddText(read);
+                }
+                else
+                {
+                    IoStats.AddText(0); // 読んだバイト数は、少しずつ読むところで数える
                 }
                 var d = Detect(s, token);
                 var r = new BveTextLines
@@ -350,6 +358,7 @@ namespace BveRefViewer
                 int n;
                 while ((n = s.Read(buf, 0, buf.Length)) > 0)
                 {
+                    if (!(s is MemoryStream)) IoStats.AddBytes(n);
                     token.ThrowIfCancellationRequested();
                     if (ascii) for (int i = 0; i < n; i++) if (buf[i] >= 0x80) { ascii = false; break; }
                     if (!ascii) dec.GetCharCount(buf, 0, n, false); // 正しくなければ例外
@@ -374,6 +383,7 @@ namespace BveRefViewer
                 int n;
                 while ((n = s.Read(buf, 0, buf.Length)) > 0)
                 {
+                    if (!(s is MemoryStream)) IoStats.AddBytes(n);
                     token.ThrowIfCancellationRequested();
                     dec.GetCharCount(buf, 0, n, false);
                 }
@@ -418,6 +428,7 @@ namespace BveRefViewer
             while (true)
             {
                 int n = s.Read(bytes, 0, bytes.Length);
+                if (!(s is MemoryStream)) IoStats.AddBytes(n);
                 int count = dec.GetChars(bytes, 0, n, chars, 0, n == 0);
                 int i = 0;
                 if (pendingCr && count > 0)
@@ -467,7 +478,7 @@ namespace BveRefViewer
         {
             try
             {
-                return Read(path, maxBytes);
+                return ReadCore(path, maxBytes, true);
             }
             catch (Exception)
             {

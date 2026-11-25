@@ -19,7 +19,8 @@ namespace BveRefViewer
         private static int Main(string[] args)
         {
             if (args.Length >= 3 && args[0] == "--dump")
-                return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0, Array.IndexOf(args, "--unref") >= 0);
+                return Dump(args[1], args[2], Array.IndexOf(args, "--textures") >= 0, Array.IndexOf(args, "--unref") >= 0,
+                            Array.IndexOf(args, "--stats") >= 0);
 
             // 「--dcguide 入力 出力.txt [--target 方式] [--ref 参考にする設定]」: 気動車車両パック最新版への直し方を書き出す
             // (ファイルは書き換えない)。
@@ -107,9 +108,10 @@ namespace BveRefViewer
         }
 
         /// <summary>unref: 画面の「未参照ファイル」タブと同じ探し方で、未参照ファイルの数も書く(確認・測定用)。</summary>
-        private static int Dump(string input, string output, bool textures, bool unref = false)
+        private static int Dump(string input, string output, bool textures, bool unref = false, bool stats = false)
         {
-            var root = new RefScanner { CheckTextures = textures }.ScanRoot(input);
+            var scanner = new RefScanner { CheckTextures = textures };
+            var root = scanner.ScanRoot(input);
             var dc = DcPackAnalysis.Run(root); // 気動車車両パックの照合(車両に警告を付けるので、ツリーを書き出す前に)
             var sb = new StringBuilder();
             void Write(RefNode n, int depth)
@@ -133,6 +135,11 @@ namespace BveRefViewer
                 sb.AppendLine();
                 sb.AppendLine($"■ 未参照ファイル: {u.Items.Count:#,0} 件" + (u.Truncated ? $"(上限 {MainForm.UnrefLimit:#,0} 件で打ち切り)" : ""));
                 foreach (var it in u.Items.Take(20)) sb.AppendLine("  " + it.Node.FullPath);
+            }
+            if (stats)
+            {
+                sb.AppendLine();
+                sb.AppendLine("■ 読み込み: " + IoStats.Describe(scanner.Session));
             }
             File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
             return 0;
@@ -160,8 +167,11 @@ namespace BveRefViewer
                 report = pos[1];
                 plan = Publisher.BuildRoute(pos.Skip(2).Select(Path.GetFullPath).ToList());
                 if (Array.IndexOf(args, "--with-vehicles") >= 0) Publisher.AddVehicles(plan, Publisher.VehiclesOf(plan));
+                plan.EndSession();
             }
             var sb = new StringBuilder(Publisher.Describe(plan));
+            if (Array.IndexOf(args, "--stats") >= 0)
+                sb.Insert(0, "読み込み: " + IoStats.Describe() + $"、キャッシュから返した {plan.SessionHits:#,0} 回・読んで作った {plan.SessionMisses:#,0} 回" + Environment.NewLine + Environment.NewLine);
             if (outDir != null)
             {
                 int n = Publisher.Copy(plan, outDir);

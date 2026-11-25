@@ -71,10 +71,23 @@ namespace BveRefViewer
         /// ファイルのヘッダー種類(小文字)のキャッシュ。路線では同じ他列車ファイルを千回以上参照することがあり、
         /// そのたびにファイルを開くと遅いので、1ファイル1回だけ読む。
         /// </summary>
-        private readonly Dictionary<string, string> headerCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// 1回の調べる操作の間だけ使うキャッシュ(ファイルから分かることだけを持つ)。複数の車両・シナリオを続けて調べるときは、
+        /// 同じセッションを渡すと、同じファイルを読み直さない。渡さなければ、この調査だけのセッションを作る。
+        /// </summary>
+        public ScanSession Session;
+        private ScanSession S => Session ??= new ScanSession();
+
+        /// <summary>null も覚えておくための入れ物(ヘッダーの無いファイルも1回だけ調べる)。</summary>
+        private sealed class Box<T> { public T Value; }
+
+        private string HeaderType(string fullPath)
+            => S.Get("htype", fullPath, () => new Box<string> { Value = BveText.ReadHeaderOnly(fullPath)?.HeaderType?.ToLowerInvariant() }).Value;
 
         private FileKind Kind(string fullPath, string parentKey, FileKind parentKind)
-            => DetectKind(fullPath, parentKey, parentKind, headerCache);
+            => DetectKind(fullPath, parentKey, parentKind, HeaderType);
+
+        private PeInfo Pe(string path) => S.Get("pe", path, () => PeInfo.Read(path));
 
         /// <summary>中身を展開済みのファイル(重複展開・循環参照を防ぐ)。</summary>
         private readonly Dictionary<string, RefNode> expanded = new Dictionary<string, RefNode>(StringComparer.OrdinalIgnoreCase);
@@ -217,6 +230,19 @@ namespace BveRefViewer
         internal static FileKind DetectKind(string fullPath, string parentKey, FileKind parentKind,
                                             Dictionary<string, string> headerCache = null)
         {
+            Func<string, string> get = null;
+            if (headerCache != null)
+                get = f =>
+                {
+                    if (!headerCache.TryGetValue(f, out var t)) headerCache[f] = t = BveText.ReadHeaderOnly(f)?.HeaderType?.ToLowerInvariant();
+                    return t;
+                };
+            return DetectKind(fullPath, parentKey, parentKind, get);
+        }
+
+        /// <summary>種類を決める。getHeaderType はヘッダーの種類(小文字)を返す(null なら毎回ファイルを読む)。</summary>
+        internal static FileKind DetectKind(string fullPath, string parentKey, FileKind parentKind, Func<string, string> getHeaderType)
+        {
             string ext = Path.GetExtension(fullPath);
             string key = parentKey?.Trim().ToLowerInvariant();
 
@@ -272,12 +298,7 @@ namespace BveRefViewer
                 if (parentKind == FileKind.AtsPlugin || parentKind == FileKind.PluginConfig || parentKind == FileKind.PluginList)
                     return FileKind.PluginConfig;
 
-                string type;
-                if (headerCache == null || !headerCache.TryGetValue(fullPath, out type))
-                {
-                    type = BveText.ReadHeaderOnly(fullPath)?.HeaderType?.ToLowerInvariant();
-                    if (headerCache != null) headerCache[fullPath] = type;
-                }
+                string type = getHeaderType != null ? getHeaderType(fullPath) : BveText.ReadHeaderOnly(fullPath)?.HeaderType?.ToLowerInvariant();
                 if (type != null)
                 {
                     if (type == "scenario") return FileKind.Scenario;
@@ -417,6 +438,16 @@ namespace BveRefViewer
                 return;
             }
 
+            // どこから読まれても中身の読み方が同じファイルは、書かれた参照をセッションに覚え、次からはファイルを読まずに使う
+            if (IsCacheable(node))
+            {
+                // 初めて読むときは、読みながら子を付ける(fresh)。覚えてあれば、ファイルを読まずに覚えた参照から子を付ける
+                bool fresh = false;
+                var parsed = S.Get("refs:" + node.Kind, node.FullPath, () => { fresh = true; return ParseToRecord(node, depth); });
+                if (parsed != null && !fresh) ApplyParsed(node, parsed, depth);
+                return; // parsed が null なら読めなかった(警告は付けてある)
+            }
+
             BveTextLines text;
             try { text = BveText.OpenLines(node.FullPath, Token); }
             catch (OperationCanceledException) { throw; }
@@ -425,8 +456,104 @@ namespace BveRefViewer
                 node.Warnings.Add("読み込めません: " + ex.Message);
                 return;
             }
-            using (text) ParseText(node, text, depth);
+            // 覚えないファイルの中で記録しないように(入れ子で読まれたとき、親の記録に混ざらないように)
+            var outer = recording;
+            recording = null;
+            try
+            {
+                using (text) ParseText(node, text, depth);
+            }
+            finally
+            {
+                recording = outer;
+            }
         }
+
+        /// <summary>
+        /// 書かれた参照を覚えてよいファイルか: 読み方がファイルの種類だけで決まるもの(車両・設定・シナリオなどとリスト)。
+        /// マップ(変数が前のファイルから続く)と、親によって読み方が変わる PluginOrganizer・PluginConverter の設定、
+        /// AtsEX の一覧は、毎回読む。
+        /// </summary>
+        private static bool IsCacheable(RefNode node)
+        {
+            switch (node.Kind)
+            {
+                case FileKind.Route:
+                case FileKind.AtsExPluginList:
+                    return false;
+                case FileKind.StructureList:
+                case FileKind.SignalList:
+                case FileKind.SoundList:
+                case FileKind.Sound3DList:
+                case FileKind.StationList:
+                    return true;
+            }
+            return !(node.Parent != null && (PluginOrganizerConfigName(node.Parent.FullPath) != null ||
+                                             PluginConverterConfigName(node.Parent.FullPath) != null));
+        }
+
+        /// <summary>
+        /// ParseToRecord が読んでいる間に、書かれた参照を記録する先(読んでいないときは null)。
+        /// 参照先のファイルを続けて読む(入れ子になる)ので、読み始めに付け替え、読み終わりに戻す。
+        /// </summary>
+        private ParsedText recording;
+
+        /// <summary>
+        /// ファイルを読んで、ツリーに参照を付けながら、書かれた参照を記録する。読めなければ null
+        /// (警告を付ける)。返したものは、ほかの調査で同じファイルを読むときに ApplyParsed で使う。
+        /// </summary>
+        private ParsedText ParseToRecord(RefNode node, int depth)
+        {
+            BveTextLines text;
+            try { text = BveText.OpenLines(node.FullPath, Token); }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                node.Warnings.Add("読み込めません: " + ex.Message);
+                return null;
+            }
+            var rec = new ParsedText
+            {
+                EncodingName = text.EncodingName, HeaderType = text.HeaderType,
+                HeaderVersion = text.HeaderVersion, EncodingWarning = text.EncodingWarning,
+            };
+            var prev = recording;
+            recording = rec;
+            try
+            {
+                using (text) ParseText(node, text, depth);
+            }
+            finally
+            {
+                recording = prev;
+            }
+            return rec;
+        }
+
+        /// <summary>覚えておいた参照から、このノードの子を作る(ファイルは読まない)。パスの解決と展開はこの調査で行う。</summary>
+        private void ApplyParsed(RefNode node, ParsedText parsed, int depth)
+        {
+            node.EncodingName = parsed.EncodingName;
+            node.HeaderType = parsed.HeaderType;
+            node.HeaderVersion = parsed.HeaderVersion;
+            if (parsed.EncodingWarning != null) node.Warnings.Add(parsed.EncodingWarning);
+            string baseDir = Path.GetDirectoryName(node.FullPath);
+            string pluginDir = null;
+            var plugin = node.NearestPluginAncestor();
+            if (plugin != null) pluginDir = Path.GetDirectoryName(plugin.FullPath);
+            int n = 0;
+            foreach (var e in parsed.Emissions)
+            {
+                if ((++n & 1023) == 0) Token.ThrowIfCancellationRequested();
+                if (e.Folder) AddFolderReference(node, e.Raw, e.Key, e.Section, e.Line, baseDir, pluginDir, depth);
+                else AddReference(node, e.Raw, e.Key, e.Section, e.Line, baseDir, pluginDir, e.PathKey, depth);
+            }
+            if (node.Kind == FileKind.Vehicle) AttachVehiclePluginUsing(node, depth);
+        }
+
+        /// <summary>書かれた参照を記録する(読んでいる最中だけ)。</summary>
+        private void Record(bool folder, string raw, string key, string section, int line, bool pathKey)
+            => recording?.Emissions.Add(new ParsedText.Emission { Folder = folder, Raw = raw, Key = key, Section = section, Line = line, PathKey = pathKey });
 
         /// <summary>開いたテキストを、種類ごとの読み方で解析する。</summary>
         private void ParseText(RefNode node, BveTextLines text, int depth)
@@ -458,10 +585,14 @@ namespace BveRefViewer
             if (node.Kind == FileKind.Vehicle) AttachVehiclePluginUsing(node, depth);
         }
 
-        private static void ReadHeaderInfo(RefNode node)
+        private void ReadHeaderInfo(RefNode node)
         {
-            // 文字コードの判定に使うので、先頭512バイトより多めに読む
-            var h = BveText.ReadHeaderOnly(node.FullPath, 64 * 1024);
+            // 文字コードの判定に使うので、先頭512バイトより多めに読む(行は覚えない)
+            var h = S.Get("hinfo", node.FullPath, () =>
+            {
+                var t = BveText.ReadHeaderOnly(node.FullPath, 64 * 1024);
+                return new Box<BveTextFile> { Value = t == null ? null : new BveTextFile { EncodingName = t.EncodingName, HeaderType = t.HeaderType, HeaderVersion = t.HeaderVersion } };
+            }).Value;
             if (h == null) return;
             node.EncodingName = h.EncodingName;
             node.HeaderType = h.HeaderType;
@@ -547,15 +678,22 @@ namespace BveRefViewer
                     {
                         // プラグイン設定の「..\IC」のようなフォルダ指定
                         if (node.Kind == FileKind.PluginConfig && LooksLikeFolder(token))
+                        {
+                            Record(true, token, key, section, i + 1, false);
                             AddFolderReference(node, token, key, section, i + 1, baseDir, pluginDir, depth);
+                        }
                         // RealAnalogGaugeの「Gauge0 = SPD」のように拡張子なしで書かれたファイル名
                         // (同じフォルダに「SPD.ini」「SPD.csv」などが実在するときだけ参照とみなす)
                         else if (node.Kind == FileKind.PluginConfig && BareNameRegex.IsMatch(token) && !token.All(char.IsDigit))
                             foreach (var ext2 in PluginConfigExts.OrderBy(x => x))
                                 if (File.Exists(Path.Combine(baseDir, token + ext2)))
+                                {
+                                    Record(false, token + ext2, key, section, i + 1, false);
                                     AddReference(node, token + ext2, key, section, i + 1, baseDir, pluginDir, false, depth);
+                                }
                         continue;
                     }
+                    Record(false, token, key, section, i + 1, pathKey);
                     AddReference(node, token, key, section, i + 1, baseDir, pluginDir, pathKey, depth);
                 }
             }
@@ -759,16 +897,20 @@ namespace BveRefViewer
                     FullPath = f, RawValue = Path.GetFileName(f), Exists = true,
                     // フォルダ内のDLLは補助ライブラリのこともあるので、ATSプラグインとしての検査はしない
                     Kind = kind == FileKind.AtsPlugin ? FileKind.Library : kind,
-                    Arch = kind == FileKind.AtsPlugin || kind == FileKind.Library ? PeInfo.Read(f).Arch : null,
+                    Arch = kind == FileKind.AtsPlugin || kind == FileKind.Library ? Pe(f).Arch : null,
                 });
                 explicitRefs.Add(f);
             }
         }
 
+        /// <summary>BVE の形式(BveTs のヘッダー)のファイルか(セッションに覚える)。</summary>
+        private bool IsBveTsFile(string f)
+            => S.Get("bvets", f, () => new Box<bool> { Value = BveText.ReadHeaderOnly(f)?.IsBveTs == true }).Value;
+
         /// <summary>DLL: PE情報を調べ、ATSプラグインなら同じフォルダの設定ファイルも子に付ける。</summary>
         private void ExpandDll(RefNode node, int depth)
         {
-            var pe = PeInfo.Read(node.FullPath);
+            var pe = Pe(node.FullPath);
             if (pe.Error != null)
             {
                 node.Warnings.Add("DLLを解析できません: " + pe.Error);
@@ -861,7 +1003,7 @@ namespace BveRefViewer
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f => !DocFileRegex.IsMatch(Path.GetFileName(f)))
                 // 車両フォルダ直下にDLLを置いた場合、隣の車両ファイル等(BveTs形式)はプラグインの設定ではない
-                .Where(f => BveText.ReadHeaderOnly(f)?.IsBveTs != true)
+                .Where(f => !IsBveTsFile(f))
                 .OrderBy(f => Path.GetFileName(f).Equals("detailmodules.txt", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                 .ThenBy(f => Path.GetExtension(f).Equals(".csv", StringComparison.OrdinalIgnoreCase) ? 1 : 0)
                 .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
@@ -1316,6 +1458,7 @@ namespace BveRefViewer
                     if (token.Length == 0) continue;
                     bool pathCol = secondIsPath && c == 1;
                     if (!pathCol && !LooksLikePath(token)) continue;
+                    Record(false, token, key, null, i + 1, pathCol);
                     AddReference(node, token, key, null, i + 1, baseDir, null, pathCol, depth);
                 }
             }
@@ -1431,7 +1574,7 @@ namespace BveRefViewer
         private void ExpandXTextures(RefNode node, int depth)
         {
             if (AlreadyExpanded(node)) return;
-            var info = ReadXTextures(node.FullPath, Token);
+            var info = S.Get("xtex", node.FullPath, () => ReadXTextures(node.FullPath, Token));
             if (info.Error != null) { node.Warnings.Add("Xファイルを読めません: " + info.Error); return; }
             if (info.NotText) { node.Note = $"{info.Format} 形式のためテクスチャは未確認"; return; }
             string dir = Path.GetDirectoryName(node.FullPath);

@@ -67,6 +67,24 @@ namespace BveRefViewer
         public readonly List<string> Warnings = new List<string>();
         /// <summary>調べたシナリオ・車両のツリー(画面の「車両も含めますか?」と確認用)。</summary>
         public readonly List<RefNode> Roots = new List<RefNode>();
+        /// <summary>
+        /// この内容を調べる間だけ使うキャッシュ(同じファイルを車両・シナリオごとに読み直さない)。
+        /// 調べ終わったら EndSession で捨てる(路線は、車両を加えるかを聞いてから捨てる)。
+        /// </summary>
+        internal ScanSession Session = new ScanSession();
+
+        /// <summary>調べ終わったのでキャッシュを捨てる。</summary>
+        public void EndSession()
+        {
+            if (Session == null) return;
+            SessionHits += Session.Hits;
+            SessionMisses += Session.Misses;
+            Session.Clear();
+            Session = null;
+        }
+
+        /// <summary>キャッシュから返した回数・読んで作った回数(測定用。捨てたセッションの分も足してある)。</summary>
+        public int SessionHits, SessionMisses;
 
         public IEnumerable<PublishItem> CheckedItems => Items.Values.Where(i => i.Checked);
     }
@@ -142,8 +160,14 @@ namespace BveRefViewer
         internal static IEnumerable<string> EnumerateFiles(string dir, CancellationToken token = default)
             => FileWalker.EnumerateFiles(dir, token, ascendingSubfolders: true);
 
-        private static RefScanner NewScanner(CancellationToken token, IProgress<ScanProgress> progress)
-            => new RefScanner { CheckTextures = true, Token = token, Progress = progress }; // 公開するときはテクスチャも必要
+        private static RefScanner NewScanner(PublishPlan plan, CancellationToken token, IProgress<ScanProgress> progress)
+        {
+            // 測定用: 環境変数 BVEREFVIEWER_NO_SHARED_SESSION=1 なら、調査ごとに別のセッション(使い回さない。以前と同じ読み方)
+            var session = NoSharedSession ? new ScanSession() : (plan.Session ??= new ScanSession());
+            return new RefScanner { CheckTextures = true, Token = token, Progress = progress, Session = session }; // 公開するときはテクスチャも必要
+        }
+
+        private static readonly bool NoSharedSession = Environment.GetEnvironmentVariable("BVEREFVIEWER_NO_SHARED_SESSION") == "1";
 
         private static void Phase(IProgress<ScanProgress> progress, string text) => progress?.Report(new ScanProgress { Phase = text });
 
@@ -166,13 +190,14 @@ namespace BveRefViewer
             if (files.Count == 0) plan.Warnings.Add($"{vehicleFolder} の下に車両ファイル(BveTs Vehicle)がありません。");
             foreach (var f in files)
             {
-                var root = NewScanner(token, progress).ScanRoot(f);
+                var root = NewScanner(plan, token, progress).ScanRoot(f);
                 plan.Roots.Add(root);
                 AddVehicle(plan, root, vehicleFolder);
             }
             Phase(progress, "読み込まれていないファイルを調べています");
             AddUnreferenced(plan, vehicleFolder, true, token);
             AddUnreferenced(plan, plan.ScenariosRoot, false, token); // Scenarios 直下の Readme など
+            plan.EndSession();
             AddFolderChain(plan, folderRel);
             return plan;
         }
@@ -202,7 +227,7 @@ namespace BveRefViewer
             var own = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "" }; // シナリオそのもの(Scenarios 直下)
             foreach (var f in scenarioFiles)
             {
-                var root = NewScanner(token, progress).ScanRoot(f);
+                var root = NewScanner(plan, token, progress).ScanRoot(f);
                 plan.Roots.Add(root);
                 // 路線のフォルダ(Scenarios 直下の路線のパッケージのフォルダ)を自分のものとする
                 foreach (var r in root.DescendantsAndSelf().Where(n => n.RouteRoot != null))
@@ -248,11 +273,12 @@ namespace BveRefViewer
                     continue;
                 }
                 // シナリオのツリーの中の車両の部分は、途中で「(上で展開済み)」になっていることがあるので、車両だけを調べ直す
-                var root = NewScanner(token, progress).ScanRoot(v.FullPath);
+                var root = NewScanner(plan, token, progress).ScanRoot(v.FullPath);
                 AddVehicle(plan, root, folder);
                 AddUnreferenced(plan, folder, true, token);
                 AddFolderChain(plan, RelativeTo(folder, plan.ScenariosRoot));
             }
+            plan.EndSession();
         }
 
         // ------------------------------------------------------------------

@@ -270,6 +270,7 @@ namespace BveRefViewer
                         }
                     }
                 }
+                p.EndSession(); // 調べ終わった(車両を加えないときも)
                 SetPlan(p);
             }
             catch (OperationCanceledException)

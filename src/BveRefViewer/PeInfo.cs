@@ -33,6 +33,7 @@ namespace BveRefViewer
             try
             {
                 byte[] b = File.ReadAllBytes(path);
+                IoStats.AddPe(b.Length);
                 if (b.Length < 0x40 || b[0] != 'M' || b[1] != 'Z') { info.Error = "PEファイルではありません"; return info; }
                 int pe = BitConverter.ToInt32(b, 0x3C);
                 if (pe < 0 || pe + 24 > b.Length || b[pe] != 'P' || b[pe + 1] != 'E' || b[pe + 2] != 0 || b[pe + 3] != 0)
