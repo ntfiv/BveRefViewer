@@ -61,23 +61,24 @@ namespace BveRefViewer.Tests
         [InlineData("ATS_Setting.INI", true)]
         [InlineData("atsp.ini", true)]
         [InlineData("ats.txt", false)]
-        [InlineData("myats.ini", false)]
-        [InlineData("at.ini", false)]
+        [InlineData("myats.ini", true)]
+        [InlineData("at.ini", true)]
         [InlineData("config.ini", true)]
         [InlineData("PluginConfig.INI", true)]
         [InlineData("TimsConfigX.ini", true)]
         [InlineData("config.txt", false)]
-        [InlineData("conf.ini", false)]
+        [InlineData("conf.ini", true)]
+        [InlineData("Desktop.ini", false)]
         public void FolderSettingsIni_IsSettingsFileOfTheFolder(string name, bool expected)
         {
-            // ats*.ini・*config*.ini は、DLL と名前が対応していなくても、同じフォルダのプラグインの設定ファイルとして拾う
+            // *.ini(desktop.ini を除く)は、DLL と名前が対応していなくても、同じフォルダのプラグインの設定ファイルとして拾う
             Assert.Equal(expected, RefScanner.IsFolderSettingsIni(Path.Combine("x", name)));
         }
 
         [Fact]
         public void FolderSettingsIni_AttachedUnderDll()
         {
-            // 車両の Ats = Ats\Plugin.dll。同じフォルダの PluginConfig.ini・ATS.ini は付き、名前が対応しない other.ini は付かない
+            // 車両の Ats = Ats\Plugin.dll。同じフォルダの ini はすべて付き(名前が対応しない other.ini も)、desktop.ini と other.txt は付かない
             if (!System.Runtime.InteropServices.RuntimeInformation.IsOSPlatform(System.Runtime.InteropServices.OSPlatform.Windows)) return;
             string dir = Path.Combine(Path.GetTempPath(), "bveref-cfgini-" + Guid.NewGuid().ToString("N"));
             try
@@ -89,13 +90,15 @@ namespace BveRefViewer.Tests
                 File.WriteAllText(Path.Combine(ats, "PluginConfig.ini"), "[a]\n");
                 File.WriteAllText(Path.Combine(ats, "ATS.ini"), "[a]\n");
                 File.WriteAllText(Path.Combine(ats, "other.ini"), "[a]\n");
+                File.WriteAllText(Path.Combine(ats, "desktop.ini"), "[a]\n");
+                File.WriteAllText(Path.Combine(ats, "other.txt"), "a\n");
                 string veh = Path.Combine(dir, "vehicle.txt");
                 File.WriteAllText(veh, "BveTs Vehicle 2.00\nAts32 = Ats\\Plugin.dll\n");
 
                 var root = new RefScanner().ScanRoot(veh);
                 var dll = root.Children.Single(c => c.Kind == FileKind.AtsPlugin);
                 var names = dll.Children.Select(c => Path.GetFileName(c.FullPath)).OrderBy(n => n, StringComparer.OrdinalIgnoreCase).ToArray();
-                Assert.Equal(new[] { "ATS.ini", "PluginConfig.ini" }, names);
+                Assert.Equal(new[] { "ATS.ini", "other.ini", "PluginConfig.ini" }, names);
             }
             finally
             {

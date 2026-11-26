@@ -48,9 +48,9 @@ DLL と同じフォルダにあり、**名前が DLL と対応する**設定フ�
 | `Sample64.dll` | `Sample.ini`(`64`・`_x64` などを除いた名前) |
 | `ConstSpdCtrl.dll` | `ConstSpd.ini`(DLL名の先頭3文字以上) |
 | `keisei_x64.dll` | `keisei_x64.txt` だけ(同じ名前があれば短い名前は付けない) |
-| (どの DLL でも) | 同じフォルダの `ats*.ini`(`ATS.ini`・`ats_setting.ini` など)と `*config*.ini`(`config.ini`・`PluginConfig.ini` など)。たいていはそのフォルダのプラグインの設定ファイル。フォルダに DLL が複数あれば、それぞれに付く |
+| (どの DLL でも) | 同じフォルダの `*.ini` すべて(`ATS.ini`・`config.ini`・`PluginConfig.ini` など。名前の付け方はプラグインごとにさまざまで、たいていはそのフォルダのプラグインの設定ファイル。`desktop.ini` は除く。フォルダに DLL が複数あれば、それぞれに付く) |
 
-- 名前が対応しない ini は付けず、「未参照ファイル」に出ます(`ats*.ini`・`*config*.ini` を除く)。
+- `.ini` 以外で名前が対応しない設定ファイル(`.txt`・`.csv` など)は付けず、「未参照ファイル」に出ます。
 - README・LICENSE・更新履歴などの説明書きと、`BveTs` 形式のファイルは付けません。
 - ini のフォルダ指定(`..\IC` など)は、中身の一覧だけを付けます。
 - `Gauge0 = SPD` のような拡張子なしの名前は、同じフォルダに `SPD.ini` などがあれば参照とみなします。

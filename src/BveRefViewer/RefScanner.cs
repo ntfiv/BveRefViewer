@@ -1000,7 +1000,7 @@ namespace BveRefViewer
             var siblings = files
                 .Where(f => readsDetailModules && Path.GetFileName(f).Equals("detailmodules.txt", StringComparison.OrdinalIgnoreCase))
                 .Concat(configs)
-                // ats*.ini・*config*.ini は名前が DLL と対応していなくても、たいていはそのフォルダのプラグインの設定ファイル
+                // *.ini は名前が DLL と対応していなくても、たいていはそのフォルダのプラグインの設定ファイル
                 .Concat(files.Where(IsFolderSettingsIni))
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f => !DocFileRegex.IsMatch(Path.GetFileName(f)))
@@ -1070,15 +1070,15 @@ namespace BveRefViewer
         }
 
         /// <summary>
-        /// 「ats*.ini」(ats.ini・ats_setting.ini など)か「*config*.ini」(config.ini・PluginConfig.ini など)か。
-        /// DLL と同じフォルダにあれば、名前が DLL と対応していなくても、そのフォルダのプラグインの設定ファイルとみなす。
+        /// 「*.ini」か(Windows がフォルダの表示用に作る desktop.ini は除く)。
+        /// DLL と同じフォルダにあれば、名前が DLL と対応していなくても、そのフォルダのプラグインの設定ファイルとみなす
+        /// (ats.ini・config.ini・PluginConfig.ini など、名前の付け方はプラグインごとにさまざまなため)。
         /// </summary>
         internal static bool IsFolderSettingsIni(string path)
         {
             string name = Path.GetFileName(path);
-            if (!name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)) return false;
-            return name.StartsWith("ats", StringComparison.OrdinalIgnoreCase)
-                || name.IndexOf("config", StringComparison.OrdinalIgnoreCase) >= 0;
+            return name.EndsWith(".ini", StringComparison.OrdinalIgnoreCase)
+                && !name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
         }
 
         /// <summary>
