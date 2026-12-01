@@ -62,6 +62,22 @@ namespace BveRefViewer.Tests
         }
 
         [Fact]
+        public void ListTrim_KeepsUsedKeyWithoutFile()
+        {
+            // 「Rail4,」のようにファイルの無いキーも BVE は読む(何も置かない)。マップで使うなら残さないと「キーが存在しません」になる
+            string map = Write("map2.txt",
+                "BveTs Map 2.02\nStructure.Load('s2.csv');\n0;\n" +
+                "Repeater['Rail0'].Begin0(0, 1, 25, 25, 'Rail4');\n" +
+                "Structure['Free703'].Put(0, 0, 0, 4, 0, 0, 0, 1, 25);\n");
+            string s = Write("s2.csv", "BveTs Structure List 2.00,\nRail0,rail.x\nRail4,\nFree703,\nUnused,\n");
+            var t = new ListTrim();
+            t.CollectFromMap(map);
+            t.Trim(s, "structure");
+            // Rail0 は Repeater の名前として引用符の中にあるので、キーの候補として残る
+            Assert.Equal(new[] { "BveTs Structure List 2.00,", "Rail0,rail.x", "Rail4,", "Free703," }, Lines(s));
+        }
+
+        [Fact]
         public void ListTrim_UnresolvedKey_KeepsList()
         {
             string map = Write("map.txt", "BveTs Map 2.02\nStructure.Load('s.csv');\n0;\nStructure[$k].Put(0, 0, 0, 0, 0, 0, 0, 1, 25);\n");

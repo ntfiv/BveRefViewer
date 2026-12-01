@@ -401,7 +401,13 @@ namespace BveRefViewer
                 var cols = body.Split(',');
                 string key = cols[0].Trim();
                 if (key.Length == 0) continue;
-                if (cols.Length < 2 || cols[1].Trim().Length == 0) continue; // 「;//説明,」のような、ファイルの無い行は落とす
+                if (cols.Length < 2 || cols[1].Trim().Length == 0)
+                {
+                    // ファイルの無い行(「Rail4,」)も、BVE はキーとして読む(何も置かないストラクチャー)。マップで使うキーなら残す。
+                    // 「;//説明,」のような、どこからも使われない行は落とす(数にも入れない)
+                    if (r.Skipped || IsUsed(key)) outLines.Add(line);
+                    continue;
+                }
                 r.EntriesBefore++;
                 if (r.Skipped || IsUsed(key)) { r.EntriesAfter++; outLines.Add(line); }
                 else r.RemovedKeys.Add(key);
