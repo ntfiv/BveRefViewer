@@ -9,7 +9,7 @@
     <RootNamespace>BveRefViewer</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <!-- バージョンはここだけで決める(画面のタイトル・バージョン情報・exe のプロパティに出る)。公開するときに上げる -->
-    <Version>1.2.0</Version>
+    <Version>1.2.1</Version>
     <Product>BVE 参照ファイルビューア</Product>
     <AssemblyTitle>BVE 参照ファイルビューア</AssemblyTitle>
     <Description>BVE のシナリオ・車両ファイルから参照しているファイルをたどって表示するツール</Description>
