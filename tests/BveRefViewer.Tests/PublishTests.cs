@@ -47,6 +47,19 @@ namespace BveRefViewer.Tests
         }
 
         [Fact]
+        public void GuessScenariosRoot_IsAboveAuthorFolder()
+        {
+            if (!OnWindows) return;
+            // 根\作者\Train\車両・根\作者\Trains\車両(大文字小文字は問わない)・根\作者\車両 は、どれも「根」
+            Assert.Equal(@"D:\data\root", Publisher.GuessScenariosRoot(@"D:\data\root\author\Train\E217"));
+            Assert.Equal(@"D:\data\root", Publisher.GuessScenariosRoot(@"D:\data\root\author\trains\E217\"));
+            Assert.Equal(@"D:\data\root", Publisher.GuessScenariosRoot(@"D:\data\root\author\E217"));
+            // 上が足りなければ推定しない
+            Assert.Null(Publisher.GuessScenariosRoot(@"D:\E217"));
+            Assert.Null(Publisher.GuessScenariosRoot(@"D:\Train\E217"));
+        }
+
+        [Fact]
         public void Vehicle_IncludesOwnFiles_LeavesOutExternal()
         {
             if (!OnWindows) return;

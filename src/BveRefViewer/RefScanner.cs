@@ -546,7 +546,13 @@ namespace BveRefViewer
             {
                 if ((++n & 1023) == 0) Token.ThrowIfCancellationRequested();
                 if (e.Folder) AddFolderReference(node, e.Raw, e.Key, e.Section, e.Line, baseDir, pluginDir, depth);
-                else AddReference(node, e.Raw, e.Key, e.Section, e.Line, baseDir, pluginDir, e.PathKey, depth);
+                else
+                {
+                    var child = AddReference(node, e.Raw, e.Key, e.Section, e.Line, baseDir, pluginDir, e.PathKey, depth);
+                    WarnSemicolonKey(node, child, e.Key, e.PathKey);
+                    if (Path.GetExtension(node.FullPath).Equals(".xml", StringComparison.OrdinalIgnoreCase)
+                        && node.Kind != FileKind.AtsExPluginList) DropIfMissing(node, child); // ParseXmlReferences と同じ
+                }
             }
             if (node.Kind == FileKind.Vehicle) AttachVehiclePluginUsing(node, depth);
         }
@@ -619,6 +625,11 @@ namespace BveRefViewer
             }
 
             string ext = Path.GetExtension(node.FullPath);
+            if (ext.Equals(".xml", StringComparison.OrdinalIgnoreCase))
+            {
+                ParseXmlReferences(node, text, baseDir, pluginDir, depth);
+                return;
+            }
             bool yaml =ext.Equals(".yml", StringComparison.OrdinalIgnoreCase) || ext.Equals(".yaml", StringComparison.OrdinalIgnoreCase);
 
             string section = null;
@@ -699,6 +710,90 @@ namespace BveRefViewer
             }
         }
 
+        // XML の属性「名前="値"」と、要素の中身「<名前>値</名前>」
+        private static readonly Regex XmlAttrRegex = new Regex(@"(?<name>[A-Za-z_][\w:.\-]*)\s*=\s*(?:""(?<v>[^""]*)""|'(?<v>[^']*)')", RegexOptions.Compiled);
+        private static readonly Regex XmlTextRegex = new Regex(@"<(?<name>[A-Za-z_][\w:.\-]*)[^<>]*>(?<v>[^<>]+)</\k<name>\s*>", RegexOptions.Compiled);
+
+        /// <summary>
+        /// プラグインの設定などの XML を読む。属性の値と要素の中身のうち、ファイル名らしいもの(拡張子付き)を参照とする。
+        /// 例: BveEX の VehicleStructure.Config.xml の &lt;Structure Model="815oi\N0_McR.x" … /&gt;(車体の .x)。
+        /// 「;」「#」はコメントにしない(XML の中では文字参照「&amp;amp;」などに出てくるため)。&lt;!-- --&gt; は読み飛ばす。
+        /// </summary>
+        private void ParseXmlReferences(RefNode node, BveTextLines text, string baseDir, string pluginDir, int depth)
+        {
+            bool inComment = false;
+            int i = -1;
+            foreach (string curLine in text.Lines)
+            {
+                i++;
+                if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
+                // コメントを外す(行をまたぐものも)
+                var sb = new System.Text.StringBuilder();
+                int p = 0;
+                while (p < curLine.Length)
+                {
+                    if (inComment)
+                    {
+                        int end = curLine.IndexOf("-->", p, StringComparison.Ordinal);
+                        if (end < 0) { p = curLine.Length; break; }
+                        inComment = false; p = end + 3;
+                    }
+                    else
+                    {
+                        int st = curLine.IndexOf("<!--", p, StringComparison.Ordinal);
+                        if (st < 0) { sb.Append(curLine, p, curLine.Length - p); break; }
+                        sb.Append(curLine, p, st - p);
+                        inComment = true; p = st + 4;
+                    }
+                }
+                string line = sb.ToString();
+                if (line.IndexOf('=') < 0 && line.IndexOf("</", StringComparison.Ordinal) < 0) continue;
+                var values = new List<(string name, string v)>();
+                foreach (Match m in XmlAttrRegex.Matches(line)) values.Add((m.Groups["name"].Value, m.Groups["v"].Value));
+                foreach (Match m in XmlTextRegex.Matches(line)) values.Add((m.Groups["name"].Value, m.Groups["v"].Value));
+                foreach (var (name, v) in values)
+                {
+                    if (name.StartsWith("xmlns", StringComparison.OrdinalIgnoreCase) || name.Equals("version", StringComparison.OrdinalIgnoreCase)
+                        || name.Equals("encoding", StringComparison.OrdinalIgnoreCase)) continue;
+                    string value = System.Net.WebUtility.HtmlDecode(v);
+                    foreach (string token in SplitTokens(value, false))
+                    {
+                        if (!LooksLikePath(token)) continue;
+                        Record(false, token, name, null, i + 1, false);
+                        DropIfMissing(node, AddReference(node, token, name, null, i + 1, baseDir, pluginDir, false, depth));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// XML から拾った名前で、ファイルが見つからないものは参照に入れない。プラグインの XML の値はファイルの場所とは限らない
+        /// (プラグインの設定には、運転台の部品を画像の名前で見分けるための値もある)。
+        /// </summary>
+        private static void DropIfMissing(RefNode parent, RefNode child)
+        {
+            if (child != null && !child.Exists) parent.Children.Remove(child);
+        }
+
+        /// <summary>
+        /// いちばん近い車両の、車両ファイルのフォルダ・車両フォルダ(VehicleRoot。調べ終わるまでは決まっていない)・
+        /// 車両ファイルの 1 つ上のフォルダ(車両ファイルが車両フォルダの中のサブフォルダにある車両)。車両の下でなければ空。
+        /// </summary>
+        private static IEnumerable<string> VehicleDirs(RefNode node)
+        {
+            for (var p = node; p != null; p = p.Parent)
+            {
+                if (p.Kind != FileKind.Vehicle) continue;
+                string d = Path.GetDirectoryName(p.FullPath);
+                var dirs = new List<string> { d };
+                if (p.VehicleRoot != null) dirs.Add(p.VehicleRoot);
+                string up = Path.GetDirectoryName(d);
+                if (up != null) dirs.Add(up);
+                return dirs.Distinct(StringComparer.OrdinalIgnoreCase);
+            }
+            return Enumerable.Empty<string>();
+        }
+
         /// <summary>参照を1つ子に付けて展開する。付けた子を返す(付けなかったらnull)。</summary>
         private RefNode AddReference(RefNode parent, string raw, string key, string section, int line,
                                   string baseDir, string pluginDir, bool pathKey, int depth)
@@ -724,6 +819,16 @@ namespace BveRefViewer
             {
                 string alt = Resolve(raw, pluginDir);
                 if (alt != null && File.Exists(alt)) { resolved = alt; exists = true; }
+            }
+            // プラグインの設定に書かれたパスは、車両のフォルダからのこともある
+            // (プラグインの Config.xml に書かれた画像は車両のフォルダから)
+            if (!exists && parent.Kind == FileKind.PluginConfig)
+            {
+                foreach (var vdir in VehicleDirs(parent))
+                {
+                    string alt = Resolve(raw, vdir);
+                    if (alt != null && File.Exists(alt)) { resolved = alt; exists = true; break; }
+                }
             }
             if (!exists)
             {
@@ -1002,6 +1107,12 @@ namespace BveRefViewer
                 .Concat(configs)
                 // *.ini は名前が DLL と対応していなくても、たいていはそのフォルダのプラグインの設定ファイル
                 .Concat(files.Where(IsFolderSettingsIni))
+                // BveEX・AtsEX のプラグインは「Config.xml」のように DLL と名前の違う XML を読むことがある。
+                // 同じフォルダの *.xml を設定ファイルとする(プラグインの一覧そのものは除く)
+                .Concat(node.Kind == FileKind.AtsExPlugin
+                    ? files.Where(f => Path.GetExtension(f).Equals(".xml", StringComparison.OrdinalIgnoreCase)
+                                       && Path.GetFileName(f).IndexOf("PluginUsing", StringComparison.OrdinalIgnoreCase) < 0)
+                    : Enumerable.Empty<string>())
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .Where(f => !DocFileRegex.IsMatch(Path.GetFileName(f)))
                 // 車両フォルダ直下にDLLを置いた場合、隣の車両ファイル等(BveTs形式)はプラグインの設定ではない
@@ -1135,6 +1246,9 @@ namespace BveRefViewer
         private static readonly Regex MapTrainAddStmtRegex = new Regex(@"^train\s*\.\s*add\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex MapTrainLoadStmtRegex = new Regex(
             @"^train\s*\[(?<key>[^\]]*)\]\s*\.\s*load\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // BveEX(2.0 以降)のマッププラグインの一覧「BveEx.MapPlugin.Load('MapPluginUsing.xml');」(他の作者の路線で確認)
+        private static readonly Regex MapPluginLoadStmtRegex = new Regex(
+            @"^(?<ns>bveex|atsex)\s*\.\s*mapplugin\s*\.\s*load\s*\(", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         // 変数への代入「$名前 = 式」(「==」は比較なので除く)。名前は数字で始まってもよい(「$3913A」のように列車番号を使う路線がある)
         private static readonly Regex MapVarAssignStmtRegex = new Regex(
             @"^\$(?<name>[A-Za-z0-9_]+)\s*=(?!=)(?<expr>.*)$", RegexOptions.Singleline | RegexOptions.Compiled);
@@ -1236,6 +1350,13 @@ namespace BveRefViewer
                 {
                     var args = SplitMapArgs(stmt.Substring(m.Length));
                     if (args.Count >= 1) Add(args[0], MapLoadKeys[m.Groups["obj"].Value], lineNo);
+                    continue;
+                }
+                if ((m = MapPluginLoadStmtRegex.Match(stmt)).Success)
+                {
+                    // キーを「<BveEx::MapPluginUsing>」にすると、種類の判定(DetectKind)でマッププラグインの一覧になる
+                    var args = SplitMapArgs(stmt.Substring(m.Length));
+                    if (args.Count >= 1) Add(args[0], "<BveEx::MapPluginUsing>", lineNo);
                     continue;
                 }
                 if ((m = MapTrainAddStmtRegex.Match(stmt)).Success)
@@ -1461,7 +1582,10 @@ namespace BveRefViewer
                 i++;
                 if ((i & 4095) == 0) Token.ThrowIfCancellationRequested();
                 if (i == 0 && text.FirstLineIsHeader) continue;
-                string line = StripComment(curLine).Trim();
+                // ストラクチャー・サウンド・3Dサウンドのリストでは「;」はコメントにならない。BVE6 は
+                // 「;SpeedlimPole,..\GeneralStr\default\SpeedlimPole.x」を「;SpeedlimPole」というキーの行として読み込む
+                // (日豊線の structures.csv で確認。この .x が無いと「指定されたファイルが見つかりません」で読み込みが止まる)
+                string line = (secondIsPath ? StripListComment(curLine) : StripComment(curLine)).Trim();
                 if (line.Length == 0) continue;
                 string[] cols = line.Split(',');
                 string key = cols[0].Trim();
@@ -1473,9 +1597,30 @@ namespace BveRefViewer
                     bool pathCol = secondIsPath && c == 1;
                     if (!pathCol && !LooksLikePath(token)) continue;
                     Record(false, token, key, null, i + 1, pathCol);
-                    AddReference(node, token, key, null, i + 1, baseDir, null, pathCol, depth);
+                    WarnSemicolonKey(node, AddReference(node, token, key, null, i + 1, baseDir, null, pathCol, depth), key, pathCol);
                 }
             }
+        }
+
+        /// <summary>リストの「;」で始まるキーの行(コメントのつもりでも BVE は読み込む)に知らせを付ける。</summary>
+        private static void WarnSemicolonKey(RefNode list, RefNode child, string key, bool pathCol)
+        {
+            if (child == null || !pathCol || key == null || !key.StartsWith(";")) return;
+            if (list.Kind != FileKind.StructureList && list.Kind != FileKind.SoundList && list.Kind != FileKind.Sound3DList) return;
+            child.Warnings.Add("行頭の「;」はコメントになりません。BVE はこの行を「" + key + "」というキーとして読み込みます(使わないなら「#」か「//」でコメントにしてください)");
+        }
+
+        /// <summary>
+        /// ストラクチャー・サウンド・3Dサウンドのリストのコメント(「#」「//」から行末まで)。「;」はコメントにしない(BVE がそう読むため)。
+        /// 「;//説明」のように「;」の後ろに「//」があれば、そこから切る。
+        /// </summary>
+        internal static string StripListComment(string line)
+        {
+            int cut = line.Length;
+            int b = line.IndexOf('#'); if (b >= 0 && b < cut) cut = b;
+            int c = line.IndexOf("//", StringComparison.Ordinal);
+            if (c >= 0 && c < cut && !(c > 0 && line[c - 1] == ':')) cut = c;
+            return line.Substring(0, cut);
         }
 
         // ------------------------------------------------------------------
@@ -1496,7 +1641,7 @@ namespace BveRefViewer
         }
 
         /// <summary>
-        /// .x ファイルの TextureFilename { "～"; } を読む(テキスト形式のみ)。同じテクスチャは1回だけ。
+        /// .x ファイルの TextureFilename { "～"; } を読む(テキスト形式とバイナリ形式。圧縮形式は読めない)。同じテクスチャは1回だけ。
         /// プレビュー欄でも使う。
         /// そのマテリアルがどの面で使われているか(MeshMaterialList)は見ていない。使っていないマテリアルの
         /// 画像も拾うが、仕様とする(調べるには .x の構造を詳しく読む必要があり、重くなるため)。
@@ -1511,6 +1656,12 @@ namespace BveRefViewer
                 string magic = System.Text.Encoding.ASCII.GetString(head);
                 if (!magic.StartsWith("xof ")) { info.NotText = true; info.Format = "Xファイルではない"; return info; }
                 info.Format = magic.Substring(8, 4).Trim();
+                if (info.Format.Equals("bin", StringComparison.OrdinalIgnoreCase))
+                {
+                    // バイナリ形式も、圧縮していなければトークンを順に読んでテクスチャの名前を拾える
+                    if (ReadBinaryXTextures(File.ReadAllBytes(path), info)) return info;
+                    info.NotText = true; return info;
+                }
                 if (!info.Format.Equals("txt", StringComparison.OrdinalIgnoreCase)) { info.NotText = true; return info; }
 
                 // 「TextureFilename {」「"a.png";」「}」と複数行に分けて書かれることが多い。ファイル全体を1つの文字列にはせず、
@@ -1570,6 +1721,53 @@ namespace BveRefViewer
                 info.Error = ex.Message;
             }
             return info;
+        }
+
+        /// <summary>
+        /// バイナリ形式(xof 0303bin)の .x のトークンを順に読み、「TextureFilename」の後ろの文字列をテクスチャとして拾う。
+        /// トークン: 1 名前(長さ+文字)、2 文字列(長さ+文字)、3 整数、5 GUID、6 整数の並び、7 小数の並び、それ以外は 2 バイトの記号。
+        /// 読めないトークンが出たら false(中身を確かめられない形式として扱う)。文字列は Shift_JIS とみなす。
+        /// </summary>
+        internal static bool ReadBinaryXTextures(byte[] b, XTextureInfo info)
+        {
+            if (b.Length < 16) return false;
+            int floatSize = System.Text.Encoding.ASCII.GetString(b, 12, 4) == "0064" ? 8 : 4;
+            var sjis = System.Text.Encoding.GetEncoding(932);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            bool afterTextureName = false;
+            int pos = 16;
+            while (pos + 2 <= b.Length)
+            {
+                int tok = BitConverter.ToUInt16(b, pos);
+                if (tok == 1 || tok == 2)
+                {
+                    if (pos + 6 > b.Length) return false;
+                    int n = BitConverter.ToInt32(b, pos + 2);
+                    if (n < 0 || pos + 6 + n > b.Length) return false;
+                    string s = sjis.GetString(b, pos + 6, n).TrimEnd('\0');
+                    if (tok == 1) afterTextureName = s.Equals(XTextureToken, StringComparison.OrdinalIgnoreCase);
+                    else if (afterTextureName)
+                    {
+                        string p = s.Replace("\\\\", "\\").Trim();
+                        if (p.Length > 0 && seen.Add(p)) info.Textures.Add((p, 0));
+                        afterTextureName = false;
+                    }
+                    pos += 6 + n;
+                }
+                else if (tok == 3) pos += 6;
+                else if (tok == 5) pos += 18;
+                else if (tok == 6 || tok == 7)
+                {
+                    if (pos + 6 > b.Length) return false;
+                    long n = BitConverter.ToUInt32(b, pos + 2);
+                    long next = pos + 6 + n * (tok == 6 ? 4 : floatSize);
+                    if (next > b.Length) return false;
+                    pos = (int)next;
+                }
+                else if (tok >= 0x0A && tok <= 0x37) pos += 2; // 括弧・区切り・テンプレートの予約語
+                else return false;
+            }
+            return true;
         }
 
         private const string XTextureToken = "TextureFilename";
@@ -1773,7 +1971,7 @@ namespace BveRefViewer
             @"<\s*Path\s*>\s*(?<path>[^<]*?)\s*<\s*/\s*Path\s*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         /// <summary>
-        /// PluginConverter.xml を読む。&lt;DLL&gt;&lt;Path&gt;Cast\CastPanelDx.dll&lt;/Path&gt;&lt;/DLL&gt; に書かれたDLLを
+        /// PluginConverter.xml を読む。&lt;DLL&gt;&lt;Path&gt;Panel\PanelDx.dll&lt;/Path&gt;&lt;/DLL&gt; に書かれたDLLを
         /// ATSプラグインとしてたどる(パスはXMLのフォルダ基準)。&lt;!-- --&gt; のコメントは読み飛ばす。
         /// </summary>
         private void ParsePluginConverterXml(RefNode node, BveTextLines text, int depth)

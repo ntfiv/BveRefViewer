@@ -41,6 +41,10 @@ namespace BveRefViewer
             if (args.Length >= 3 && args[0] == "--publish")
                 return PublishCli(args);
 
+            // 「--memory 出力.txt シナリオ…」: BVE6 のメモリーの見積もり(種類ごと)を書き出す(見積もりの確認用。実測と比べる)
+            if (args.Length >= 3 && args[0] == "--memory")
+                return MemoryCli(args[1], args.Skip(2).ToArray());
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
@@ -149,10 +153,26 @@ namespace BveRefViewer
             return 0;
         }
 
+        private static int MemoryCli(string output, string[] scenarios)
+        {
+            var inv = OptimizeInventory.Scan(scenarios, System.Threading.CancellationToken.None, true);
+            var sb = new StringBuilder();
+            foreach (var s in scenarios) sb.AppendLine("シナリオ: " + s);
+            sb.AppendLine($"メモリーの見積もり(BVE6): {Fmt.MB(inv.TotalMem)}(BVE 本体・ATS プラグインの分は含まない)");
+            foreach (var c in inv.ByCategory()) if (c.Mem != 0 || c.Count != 0) sb.AppendLine($"  {c.Name}: {c.Count:#,0} 個、{Fmt.MB(c.Mem)}");
+            int listed = inv.Files.Values.Count(f => f.ListedOnly);
+            sb.AppendLine($"  (リストに書いてあるだけで置かないもの {listed:#,0} 個、{Fmt.MB(inv.Files.Values.Where(f => f.ListedOnly).Sum(f => f.EstMem))})");
+            var near = inv.Files.Values.Where(f => f.Kind == FileKind.Model && f.NearStart).ToList();
+            sb.AppendLine($"  (始まりの近くに置く .x {near.Count:#,0} 個)");
+            sb.AppendLine($"  マップの文 {inv.MapStatements:#,0} 個、置いた数 {inv.MapPuts:#,0}");
+            File.WriteAllText(output, sb.ToString(), new UTF8Encoding(true));
+            return 0;
+        }
+
         private static int PublishCli(string[] args)
         {
             string Opt(string name) { int i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
-            var flags = new[] { "--out", "--scenarios" };
+            var flags = new[] { "--out", "--scenarios", "--optimize-setting", "--no-optimize" };
             // 位置引数(オプションとその値を除いたもの)
             var pos = args.Skip(1).Where((a, i) => !a.StartsWith("--") && !(i > 0 && flags.Contains(args[i]))).ToList();
             string outDir = Opt("--out");
@@ -184,11 +204,27 @@ namespace BveRefViewer
                 plan.EndSession();
             }
             var sb = new StringBuilder(Publisher.Describe(plan));
+            if (plan.BveExVehicleFolders.Count > 0)
+                sb.Insert(0, "BveEX を使う車両: " + string.Join("、", plan.BveExVehicleFolders) + "\r\n\r\n");
             if (Array.IndexOf(args, "--stats") >= 0)
                 sb.Insert(0, "読み込み: " + IoStats.Describe() + $"、キャッシュから返した {plan.SessionHits:#,0} 回・読んで作った {plan.SessionMisses:#,0} 回" + Environment.NewLine + Environment.NewLine);
             if (outDir != null)
             {
                 int n = Publisher.Copy(plan, outDir);
+                // --optimize: まとめたあとに最適化する(--optimize-setting で処理を選ぶ。書き方は OptimizeOptions.ToSetting)
+                if (Array.IndexOf(args, "--optimize") >= 0)
+                {
+                    // --no-optimize フォルダ(Scenarios からの相対パス): その下のファイルを「最適化しない」にする(画面の右クリックと同じ)
+                    string noOpt = Opt("--no-optimize");
+                    if (noOpt != null)
+                        foreach (var item in plan.Items.Values.Where(x => x.Rel.StartsWith(noOpt.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase)))
+                            item.NoOptimize = true;
+                    var opts = OptimizeOptions.FromSetting(Opt("--optimize-setting"));
+                    var result = FileOptimizer.Run(plan, outDir, opts, null, System.Threading.CancellationToken.None);
+                    // 画面の「完了しました」と同じ文(適用した最適化と前後の結果)
+                    sb.Insert(0, "最適化の設定: " + opts.ToSetting() + "\r\n\r\n" +
+                                 PublishDoneForm.BuildText(n, Publisher.OutputScenarios(outDir), opts, result) + "\r\n");
+                }
                 sb.Insert(0, $"コピーした: {n} 個 → {Publisher.OutputScenarios(outDir)}\r\n\r\n");
             }
             File.WriteAllText(report, sb.ToString(), new UTF8Encoding(true));

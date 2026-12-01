@@ -1640,7 +1640,7 @@ namespace BveRefViewer
 
         private static readonly string SettingsFile = Path.Combine(Path.GetDirectoryName(RecentFile), "settings.txt");
 
-        private static string ReadSetting(string name)
+        internal static string ReadSetting(string name)
         {
             try
             {
@@ -1655,7 +1655,7 @@ namespace BveRefViewer
             return null;
         }
 
-        private static void WriteSetting(string name, string value)
+        internal static void WriteSetting(string name, string value)
         {
             try
             {

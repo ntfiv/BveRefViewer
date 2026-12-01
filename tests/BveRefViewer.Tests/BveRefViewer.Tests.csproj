@@ -31,6 +31,14 @@
     <Compile Include="..\..\src\BveRefViewer\Publish.cs" Link="Core\Publish.cs" />
     <Compile Include="..\..\src\BveRefViewer\FileWalker.cs" Link="Core\FileWalker.cs" />
     <Compile Include="..\..\src\BveRefViewer\ScanSession.cs" Link="Core\ScanSession.cs" />
+    <!-- 最適化(ファイルを最適化する)の部品のうち、System.Drawing を使わないもの。TextureImage・FileOptimizer は除く -->
+    <Compile Include="..\..\src\BveRefViewer\Optimize\ImageInfo.cs" Link="Optimize\ImageInfo.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\WavFile.cs" Link="Optimize\WavFile.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\XFile.cs" Link="Optimize\XFile.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\ListTrim.cs" Link="Optimize\ListTrim.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\MapEdit.cs" Link="Optimize\MapEdit.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\MemoryModel.cs" Link="Optimize\MemoryModel.cs" />
+    <Compile Include="..\..\src\BveRefViewer\Optimize\Dds.cs" Link="Optimize\Dds.cs" />
     <!-- 気動車車両パックの版の情報。本体と同じ論理名で埋め込む(DcPackData がこの名前で読む) -->
     <EmbeddedResource Include="..\..\src\BveRefViewer\DcTrainPack.dat" LogicalName="DcTrainPack.dat" />
   </ItemGroup>

@@ -50,8 +50,10 @@ namespace BveRefViewer
             MinimumSize = new Size(130, 36), Margin = new Padding(12, 3, 3, 3),
         };
         private readonly Button btnClose = new Button { Text = "閉じる", AutoSize = true, DialogResult = DialogResult.Cancel };
-        // 今後作る予定(今は押せない)
-        private readonly CheckBox chkOptimize = new CheckBox { Text = "ファイルを最適化する", AutoSize = true, Checked = false, Enabled = false, Margin = new Padding(12, 3, 3, 3) };
+        // チェックを入れると、する処理を選ぶ画面(OptimizeForm)を開く。まとめたあとに、まとめ先のファイルを最適化する
+        private readonly CheckBox chkOptimize = new CheckBox { Text = "ファイルを最適化する", AutoSize = true, Checked = false, Margin = new Padding(12, 3, 3, 3) };
+        private OptimizeOptions optimizeOptions = OptimizeOptions.FromSetting(MainForm.ReadSetting("Optimize"));
+        private bool settingOptimize;
         private readonly ToolTip toolTip = new ToolTip();
         // 調べている・まとめているあいだだけ出す
         private readonly ProgressBar progressBar = new ProgressBar
@@ -139,7 +141,6 @@ namespace BveRefViewer
             var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6), WrapContents = false };
             bottom.Controls.AddRange(new Control[] { btnAddFile, btnAddFolder, lblSum, progressBar, btnCancel, btnPublish, btnClose, chkOptimize });
             foreach (Control c in bottom.Controls) c.Anchor = AnchorStyles.Left;
-            toolTip.SetToolTip(chkOptimize, "今後対応する予定です(今は選べません)");
             toolTip.SetToolTip(lstExcluded, "フォルダにあるが、車両・路線から読み込まれていないファイル。\r\nツリーでチェックを付けたものは青で「まとめる」と出ます。");
 
             Controls.Add(split);
@@ -154,6 +155,26 @@ namespace BveRefViewer
             btnAddFile.Click += (s, e) => AddFiles();
             btnAddFolder.Click += (s, e) => AddFolder();
             btnPublish.Click += async (s, e) => await PublishAsync();
+            chkOptimize.CheckedChanged += (s, e) =>
+            {
+                if (settingOptimize || !chkOptimize.Checked) return;
+                // チェックを入れたら、する処理を選ぶ。キャンセルか、何も選ばなければチェックを外す
+                using (var f = new OptimizeForm(optimizeOptions))
+                {
+                    bool ok = f.ShowDialog(this) == DialogResult.OK && f.Options != null && f.Options.Any;
+                    if (ok)
+                    {
+                        optimizeOptions = f.Options;
+                        MainForm.WriteSetting("Optimize", optimizeOptions.ToSetting());
+                    }
+                    else
+                    {
+                        settingOptimize = true;
+                        chkOptimize.Checked = false;
+                        settingOptimize = false;
+                    }
+                }
+            };
             btnCancel.Click += (s, e) =>
             {
                 cts?.Cancel();
@@ -161,6 +182,19 @@ namespace BveRefViewer
                 lblStatus.Text = "キャンセルしています…";
             };
             tree.AfterCheck += Tree_AfterCheck;
+            // 右クリック: 「最適化しない」(ファイル、またはフォルダの下のすべて)
+            var treeMenu = new ContextMenuStrip();
+            var miNoOptimize = new ToolStripMenuItem("最適化しない");
+            treeMenu.Items.Add(miNoOptimize);
+            tree.ContextMenuStrip = treeMenu;
+            tree.NodeMouseClick += (s, e) => { if (e.Button == MouseButtons.Right) tree.SelectedNode = e.Node; };
+            treeMenu.Opening += (s, e) =>
+            {
+                var items = plan == null || Busy ? new List<PublishItem>() : ItemsOf(tree.SelectedNode, out var folder);
+                if (plan == null || Busy || tree.SelectedNode == null || (items.Count == 0 && !(tree.SelectedNode.Tag is string))) { e.Cancel = true; return; }
+                miNoOptimize.Checked = items.Count > 0 && items.All(i => i.NoOptimize);
+            };
+            miNoOptimize.Click += (s, e) => ToggleNoOptimize(tree.SelectedNode);
             tree.BeforeExpand += (s, e) => PopulateChildren(e.Node);
             tree.FolderDoubleClick += CheckAllInFolder;
             lstExcluded.ItemHeight = Math.Max(lstExcluded.ItemHeight, TextRenderer.MeasureText("あ", Font).Height + 2);
@@ -316,6 +350,9 @@ namespace BveRefViewer
                     }
                 }
                 p.EndSession(); // 調べ終わった(車両を加えないときも)
+                // BveEX を使う車両は、参照をたどるだけでは関連ファイルを拾い切れないことがあるので知らせる
+                if (p.BveExVehicleFolders.Count > 0)
+                    MessageBox.Show(this, Publisher.BveExNotice, Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
                 if (askedRoot)
                     p.Warnings.Insert(0, $"車両フォルダの上に「Scenarios」フォルダが無いため、選んだ {scenariosRoot} を Scenarios として扱っています" +
                                          "(まとめ先の Scenarios フォルダには、この中と同じ形で置きます)");
@@ -347,15 +384,32 @@ namespace BveRefViewer
             lblStatus.Text = $"調べています… {sec:0.0} 秒   {what}   {cur}";
         }
 
-        /// <summary>車両フォルダの上に「Scenarios」が無いとき、どのフォルダが Scenarios にあたるかを選んでもらう。</summary>
+        /// <summary>
+        /// 車両フォルダの上に「Scenarios」が無いとき、どのフォルダが Scenarios にあたるかを決める。
+        /// 推定したフォルダ(作者のフォルダの 1 つ上)でよいかを聞き、「いいえ」なら車両フォルダを開いた状態で選んでもらう。やめたらnull。
+        /// </summary>
         private string AskScenariosRoot(string folder)
         {
-            MessageBox.Show(this, "車両フォルダの上に「Scenarios」という名前のフォルダが見つかりません。\r\n" +
-                                  "次の画面で、Scenarios にあたるフォルダ(車両フォルダの上のフォルダ)を選んでください。",
-                Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
-            string start = Path.GetDirectoryName(folder);
+            string guess = Publisher.GuessScenariosRoot(folder);
+            if (guess != null)
+            {
+                var answer = MessageBox.Show(this, "車両フォルダの上に「Scenarios」という名前のフォルダが見つかりません。\r\n" +
+                                                   "次のフォルダを Scenarios にあたるフォルダとしてまとめます。よろしいですか?\r\n\r\n" +
+                                                   guess + "\r\n\r\n" +
+                                                   "「いいえ」を押すと、Scenarios にあたるフォルダを選べます。",
+                    Text, MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (answer == DialogResult.Yes) return guess;
+                if (answer == DialogResult.Cancel) return null;
+            }
+            else
+            {
+                MessageBox.Show(this, "車両フォルダの上に「Scenarios」という名前のフォルダが見つかりません。\r\n" +
+                                      "次の画面で、Scenarios にあたるフォルダを選んでください。",
+                    Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            string start = folder;
             string picked;
-            while ((picked = FolderPicker.Show(this, "Scenarios にあたるフォルダを選んでください(車両フォルダの上のフォルダ)", start)) != null)
+            while ((picked = FolderPicker.Show(this, "Scenarios にあたるフォルダを選んでください", start)) != null)
             {
                 if (Publisher.IsUnder(folder, picked) &&
                     !string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), Path.GetFullPath(picked).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
@@ -424,7 +478,7 @@ namespace BveRefViewer
                 busyWatch = Stopwatch.StartNew();
             }
             btnCancel.UseWaitCursor = false; // キャンセルは押せることが分かるように
-            foreach (var c in new Control[] { rbVehicle, rbRoute, btnOut, btnTarget, btnScan, btnAddFile, btnAddFolder, btnPublish, tree, lstExcluded })
+            foreach (var c in new Control[] { rbVehicle, rbRoute, btnOut, btnTarget, btnScan, btnAddFile, btnAddFolder, btnPublish, chkOptimize, tree, lstExcluded })
                 c.Enabled = !busy;
             if (!busy)
             {
@@ -490,7 +544,7 @@ namespace BveRefViewer
             txtWarnings.Text = warnings.Count == 0 ? "ありません"
                 : string.Join("\r\n", warnings.Select(w => w.StartsWith("  ") ? "    " + w.Substring(2) : "・" + w));
             int refd = p.Items.Values.Count(i => i.Referenced);
-            int guessed = p.Items.Values.Count(i => i.Note != null);
+            int guessed = p.Items.Values.Count(i => i.Note != null && i.Note.StartsWith(Publisher.GuessedNotePrefix));
             lblStatus.Text = $"元の Scenarios: {p.ScenariosRoot}   読み込まれるファイル {refd} 個" +
                              (guessed > 0 ? $"(うち、マップの式から推定 {guessed} 個)" : "") +
                              $"、読み込まれていないファイル {p.Items.Count - refd} 個";
@@ -512,6 +566,57 @@ namespace BveRefViewer
             public bool Checked;
             /// <summary>作ったノード(まだ作っていなければ null)。</summary>
             public TreeNode Node;
+            /// <summary>フォルダごと「最適化しない」にした。</summary>
+            public bool NoOptimize;
+        }
+
+        // ------------------------------------------------------------------
+        // 右クリックの「最適化しない」
+        // ------------------------------------------------------------------
+
+        /// <summary>ノードのファイル(フォルダなら下のフォルダも含めたすべて)。</summary>
+        private List<PublishItem> ItemsOf(TreeNode node, out FolderEntry folder)
+        {
+            folder = null;
+            var list = new List<PublishItem>();
+            if (node?.Tag is PublishItem item) list.Add(item);
+            else if (node?.Tag is string rel && folderEntries.TryGetValue(rel, out folder))
+            {
+                void Collect(FolderEntry x) { list.AddRange(x.Files); foreach (var sub in x.Folders) Collect(sub); }
+                Collect(folder);
+            }
+            return list;
+        }
+
+        /// <summary>選んだファイル・フォルダの「最適化しない」を切り替える(全部が「最適化しない」なら外し、そうでなければ付ける)。</summary>
+        private void ToggleNoOptimize(TreeNode node)
+        {
+            var items = ItemsOf(node, out var folder);
+            if (items.Count == 0 && folder == null) return;
+            bool value = !(items.Count > 0 ? items.All(i => i.NoOptimize) : folder.NoOptimize);
+            foreach (var i in items) i.NoOptimize = value;
+            void Mark(FolderEntry x) { x.NoOptimize = value; foreach (var sub in x.Folders) Mark(sub); }
+            if (folder != null) Mark(folder);
+            else if (!value)
+                for (var p = node.Parent; p != null; p = p.Parent) // ファイルを戻したら、上のフォルダの印も外す
+                    if (p.Tag is string prel && folderEntries.TryGetValue(prel, out var pf)) pf.NoOptimize = false;
+            tree.BeginUpdate();
+            try { RefreshTexts(tree.Nodes); }
+            finally { tree.EndUpdate(); }
+        }
+
+        /// <summary>作ってあるノードの文字を、持っている状態に合わせる。</summary>
+        private void RefreshTexts(TreeNodeCollection nodes)
+        {
+            foreach (TreeNode n in nodes)
+            {
+                if (n.Tag is PublishItem item) { string t = FileText(item); if (n.Text != t) n.Text = t; }
+                else if (n.Tag is string rel && folderEntries.TryGetValue(rel, out var f))
+                {
+                    string t = FolderText(f); if (n.Text != t) n.Text = t;
+                    RefreshTexts(n.Nodes);
+                }
+            }
         }
 
         private readonly Dictionary<string, FolderEntry> folderEntries = new Dictionary<string, FolderEntry>(StringComparer.OrdinalIgnoreCase);
@@ -556,6 +661,15 @@ namespace BveRefViewer
                     f.Files = f.Files.OrderBy(FileText, StringComparer.OrdinalIgnoreCase).ToList();
                 }
                 RefreshFolderChecks(root);
+                // フォルダの「最適化しない」の印は、中のファイルが全部「最適化しない」のときに付ける(作り直したときも残るように)
+                bool MarkNoOptimize(FolderEntry f)
+                {
+                    bool all = f.Files.All(x => x.NoOptimize);
+                    foreach (var sub in f.Folders) all &= MarkNoOptimize(sub);
+                    f.NoOptimize = all && (f.Files.Count > 0 || f.Folders.Count > 0);
+                    return all;
+                }
+                if (plan.Items.Values.Any(x => x.NoOptimize)) MarkNoOptimize(root);
                 var rootNode = MakeFolderNode(root);
                 tree.Nodes.Add(rootNode);
                 rootNode.Expand();
@@ -577,12 +691,17 @@ namespace BveRefViewer
             }
         }
 
+        private const string NoOptimizeMark = "   (最適化しない)";
+
         private static string FileText(PublishItem item) =>
-            Path.GetFileName(item.Rel) + (item.Note != null ? "   (式から推定)" : "") + (item.Manual ? "   (追加)" : "");
+            Path.GetFileName(item.Rel) + (item.Note != null && item.Note.StartsWith(Publisher.GuessedNotePrefix) ? "   (式から推定)" : "")
+            + (item.Manual ? "   (追加)" : "") + (item.NoOptimize ? NoOptimizeMark : "");
+
+        private static string FolderText(FolderEntry f) => f.Name + (f.NoOptimize ? NoOptimizeMark : "");
 
         private TreeNode MakeFolderNode(FolderEntry f)
         {
-            var n = new TreeNode(f.Name) { Tag = f.Rel, Checked = f.Checked };
+            var n = new TreeNode(FolderText(f)) { Tag = f.Rel, Checked = f.Checked };
             if (f.Folders.Count + f.Files.Count > 0) n.Nodes.Add(new TreeNode { Tag = Placeholder }); // 開けることを示す
             f.Node = n;
             return n;
@@ -863,6 +982,9 @@ namespace BveRefViewer
             cts = new CancellationTokenSource();
             var token = cts.Token;
             int total = plan.CheckedItems.Count(), copied = 0;
+            bool optimizing = false;
+            string doneText = null, doneOut = null;
+            bool doneOptimized = false;
             var progress = new Progress<int>(n =>
             {
                 if (!Busy) return;
@@ -878,25 +1000,41 @@ namespace BveRefViewer
             {
                 int n = await Task.Run(() => Publisher.Copy(plan, outDir, progress, token), token);
                 string outScen = Publisher.OutputScenarios(outDir);
-                lblStatus.Text = $"{n} 個のファイルを {outScen} にまとめました。";
-                if (MessageBox.Show(this, $"{n} 個のファイルを\r\n{outScen}\r\nにまとめました。フォルダを開きますか?",
-                        Text, MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+                if (chkOptimize.Checked && optimizeOptions.Any)
                 {
-                    try { Process.Start("explorer.exe", "\"" + outScen + "\""); } catch (Exception) { }
+                    // まとめ先のファイルを最適化する(元のファイルは変えない)
+                    optimizing = true;
+                    progressBar.Style = ProgressBarStyle.Marquee;
+                    var op = new Progress<string>(s => { if (Busy) lblStatus.Text = s; });
+                    var opts = optimizeOptions;
+                    var result = await Task.Run(() => FileOptimizer.Run(plan, outDir, opts, op, token), token);
+                    lblStatus.Text = $"{n} 個のファイルを {outScen} にまとめ、最適化しました。";
+                    doneText = PublishDoneForm.BuildText(n, outScen, opts, result);
+                    doneOptimized = true;
                 }
+                else
+                {
+                    lblStatus.Text = $"{n} 個のファイルを {outScen} にまとめました。";
+                    doneText = PublishDoneForm.BuildText(n, outScen, null, null);
+                }
+                doneOut = outScen; // 完了の画面は、画面を操作できる状態に戻してから出す(下)
             }
             catch (OperationCanceledException)
             {
-                lblStatus.Text = $"まとめるのをキャンセルしました(コピーし終えた {copied:#,0} 個ほどは、まとめ先に残っています)。";
+                lblStatus.Text = optimizing
+                    ? "最適化をキャンセルしました(まとめたファイルと、途中まで最適化したファイルは、まとめ先に残っています)。"
+                    : $"まとめるのをキャンセルしました(コピーし終えた {copied:#,0} 個ほどは、まとめ先に残っています)。";
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "まとめられませんでした: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(this, (optimizing ? "最適化できませんでした: " : "まとめられませんでした: ") + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally
             {
                 SetBusy(false, null);
             }
+            if (doneText != null)
+                using (var f = new PublishDoneForm(doneText, doneOut, doneOptimized)) f.ShowDialog(this);
         }
     }
 }

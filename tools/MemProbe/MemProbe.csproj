@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BVE6 のメモリーの使い方を実測する道具(見積もりの係数を決めるため)。BveRefViewer 本体には含めない。
+    試しのデータを作り(gen)、BVE6 で 1 つずつ開いてメモリーを測り(run)、1 個あたりの量を出す(fit)。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <RootNamespace>MemProbe</RootNamespace>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- DDS の書き出しは本体の部品をそのまま使う -->
+    <Compile Include="..\..\src\BveRefViewer\Optimize\Dds.cs" Link="Shared\Dds.cs" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="UIAutomationClient" />
+    <Reference Include="UIAutomationTypes" />
+  </ItemGroup>
+</Project>

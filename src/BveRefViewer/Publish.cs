@@ -30,6 +30,10 @@ namespace BveRefViewer
         /// <summary>補足(「式から推定」など)。</summary>
         public string Note;
         public long Size;
+        /// <summary>プラグインのフォルダの中身として含めた(参照をたどって見つけたものではない)。</summary>
+        public bool PluginFolder;
+        /// <summary>利用者が「最適化しない」にした(最適化で変えない・消さない)。</summary>
+        public bool NoOptimize;
     }
 
     /// <summary>含めない外部のフォルダ(Scenarios の直下のフォルダ1つ)。</summary>
@@ -68,10 +72,17 @@ namespace BveRefViewer
         public readonly List<PublishExternal> Externals = new List<PublishExternal>();
         /// <summary>まとめるときに作る空のフォルダ(Scenarios からの相対パス。車両フォルダの上の階層など)。</summary>
         public readonly HashSet<string> Folders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>
+        /// BveEX(AtsEX)を使う車両の車両フォルダ(Scenarios からの相対パス)。BveEX のプラグインは参照がややこしいので、
+        /// 画面で、使っているファイルにチェックを入れ忘れないよう知らせる(Publisher.BveExNotice)。
+        /// </summary>
+        public readonly SortedSet<string> BveExVehicleFolders = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        /// <summary>中身をすべて含めたプラグインのフォルダ(同じフォルダを何度も列挙しない)。</summary>
+        internal readonly HashSet<string> PluginFoldersDone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         /// <summary>見つからないファイル・Scenarios の外のファイルなど、作者に知らせること。</summary>
         public readonly List<string> Warnings = new List<string>();
         /// <summary>
-        /// テクスチャを確認できない .x(バイナリ形式など。Scenarios からの相対パス)。
+        /// テクスチャを確認できない .x(圧縮形式など。Scenarios からの相対パス)。
         /// 調べようがないので、知らせは1つずつではなく1行にまとめる(AllWarnings)。
         /// </summary>
         public readonly SortedSet<string> UncheckedModels = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -84,7 +95,8 @@ namespace BveRefViewer
         public List<string> AllWarnings()
         {
             var list = new List<string>(Warnings);
-            var guessed = Items.Values.Where(i => i.Note != null).OrderBy(i => i.Rel, StringComparer.OrdinalIgnoreCase).ToList();
+            var guessed = Items.Values.Where(i => i.Note != null && i.Note.StartsWith(Publisher.GuessedNotePrefix))
+                                      .OrderBy(i => i.Rel, StringComparer.OrdinalIgnoreCase).ToList();
             if (guessed.Count > 0)
             {
                 list.Add($"マップの式から推定したファイル {guessed.Count} 個(使われないものが混ざることがあります):");
@@ -95,9 +107,9 @@ namespace BveRefViewer
                 }
             }
             if (UncheckedModels.Count == 1)
-                list.Add($"テクスチャを確認できない .x(バイナリ形式など): {UncheckedModels.Min}(同じフォルダの画像が要るか確かめてください)");
+                list.Add($"テクスチャを確認できない .x(圧縮形式など): {UncheckedModels.Min}(同じフォルダの画像が要るか確かめてください)");
             else if (UncheckedModels.Count > 1)
-                list.Add($"テクスチャを確認できない .x(バイナリ形式など)が {UncheckedModels.Count} 個あります(例: {UncheckedModels.Min})。同じフォルダの画像が要るか確かめてください");
+                list.Add($"テクスチャを確認できない .x(圧縮形式など)が {UncheckedModels.Count} 個あります(例: {UncheckedModels.Min})。同じフォルダの画像が要るか確かめてください");
             return list;
         }
 
@@ -137,6 +149,22 @@ namespace BveRefViewer
             for (var d = new DirectoryInfo(Path.GetFullPath(path)); d != null; d = d.Parent)
                 if (d.Name.Equals(ScenariosFolderName, StringComparison.OrdinalIgnoreCase)) return d.FullName;
             return null;
+        }
+
+        /// <summary>車両をまとめて置くフォルダによくある名前(Scenarios\作者\Train\車両 の Train にあたるもの)。</summary>
+        private static readonly string[] TrainFolderNames = { "Train", "Trains", "Vehicle", "Vehicles", "車両" };
+
+        /// <summary>
+        /// 「Scenarios」が見つからないときに、Scenarios にあたるフォルダを推定する。
+        /// 車両フォルダは Scenarios\作者\Train(s)\車両 か Scenarios\作者\車両 にあることが多いので、作者のフォルダの 1 つ上とする。
+        /// 車両フォルダのすぐ上が Train・Trains などなら、その上を作者のフォルダとみなす。推定できなければnull。
+        /// </summary>
+        public static string GuessScenariosRoot(string vehicleFolder)
+        {
+            var parent = new DirectoryInfo(Path.GetFullPath(vehicleFolder).TrimEnd('\\')).Parent;
+            if (parent == null) return null;
+            var author = TrainFolderNames.Any(n => n.Equals(parent.Name, StringComparison.OrdinalIgnoreCase)) ? parent.Parent : parent;
+            return author?.Parent?.FullName;
         }
 
         /// <summary>dir が root の中(同じフォルダを含む)か。</summary>
@@ -242,8 +270,111 @@ namespace BveRefViewer
         private static void AddVehicle(PublishPlan plan, RefNode vehicle, string vehicleFolder)
         {
             // 「\」を足してから最初のフォルダを取る(車両フォルダが Scenarios の直下のとき、そのフォルダ自身を自分のものにする)
-            string own = TopFolder((RelativeTo(vehicleFolder ?? vehicle.VehicleRoot ?? Path.GetDirectoryName(vehicle.FullPath), plan.ScenariosRoot) ?? "") + "\\");
+            string folder = vehicleFolder ?? vehicle.VehicleRoot ?? Path.GetDirectoryName(vehicle.FullPath);
+            string own = TopFolder((RelativeTo(folder, plan.ScenariosRoot) ?? "") + "\\");
             AddTree(plan, vehicle, new HashSet<string>(StringComparer.OrdinalIgnoreCase) { own }, null);
+            string rel = RelativeTo(folder, plan.ScenariosRoot);
+            if (rel != null && UsesBveEx(vehicle)) plan.BveExVehicleFolders.Add(rel);
+        }
+
+        /// <summary>BveEX(AtsEX)を使う車両があるときに知らせる文。</summary>
+        public const string BveExNotice =
+            "BveEXが使用されています。使用しているプラグインによっては参照ビューアでは関連ファイルをすべて拾い切れないので、使用しているファイルにチェックを入れ忘れないようにしてください";
+
+        /// <summary>BveEX(AtsEX)を使うか(プラグインの一覧か、AtsEx.Caller / BveEx.Caller がある)。</summary>
+        internal static bool UsesBveEx(RefNode root) => root.DescendantsAndSelf().Any(d =>
+            d.Kind == FileKind.AtsExPluginList || d.Kind == FileKind.AtsExPlugin || (d.Kind == FileKind.AtsPlugin && RefScanner.IsAtsExCaller(d.FullPath)));
+
+        // ------------------------------------------------------------------
+        // プラグインのフォルダ
+        // ------------------------------------------------------------------
+
+        /// <summary>プラグインのフォルダの中身を数えるときの上限(これを超えたら、そのフォルダの直下だけにする)。</summary>
+        private const int MaxPluginFolderFiles = 3000;
+
+        /// <summary>
+        /// DLL のフォルダを、下のフォルダまで含めてプラグインのものとみなすか。
+        /// 車両フォルダ・車両ファイルのフォルダ・路線のフォルダ・シナリオのフォルダそのもの(またはその上)に DLL があるときは、
+        /// 下には車両・路線のファイルが並ぶので、DLL と同じフォルダの直下だけにする。
+        /// </summary>
+        internal static bool PluginFolderRecursive(RefNode dll)
+        {
+            string folder = Path.GetDirectoryName(dll.FullPath);
+            for (var p = dll.Parent; p != null; p = p.Parent)
+            {
+                if (p.Kind != FileKind.Vehicle && p.Kind != FileKind.Scenario && p.Kind != FileKind.Route) continue;
+                var dirs = new List<string> { Path.GetDirectoryName(p.FullPath) };
+                if (p.VehicleRoot != null) dirs.Add(p.VehicleRoot);
+                if (p.RouteRoot != null) dirs.Add(p.RouteRoot);
+                foreach (var d in dirs)
+                    if (IsUnder(d, folder)) return false; // d が folder と同じか、その下
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// プラグインのフォルダ(DLL のフォルダ)と、下のフォルダまで含めるか。DLL の種類は filter で選ぶ。
+        /// 最適化では、ここにあるファイルを変えない(プラグインが画像などを名前で読むことがあるため。画像の名前を
+        /// DLL の中に持っているプラグインがある)。
+        /// </summary>
+        internal static List<(string folder, bool recursive)> PluginFolders(IEnumerable<RefNode> roots, Func<RefNode, bool> filter)
+        {
+            var list = new List<(string, bool)>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var r in roots)
+                foreach (var n in r.DescendantsAndSelf())
+                {
+                    if (!n.Exists || !filter(n)) continue;
+                    string folder = Path.GetDirectoryName(n.FullPath);
+                    bool rec = PluginFolderRecursive(n);
+                    if (seen.Add(folder + "|" + rec)) list.Add((folder, rec));
+                }
+            return list;
+        }
+
+        /// <summary>中身をすべて含めるプラグインの DLL か: BveEX・AtsEX のプラグインと、.NET の ATSプラグイン・ライブラリ。</summary>
+        internal static bool IsSelfContainedPlugin(RefNode n)
+        {
+            if (n.Kind == FileKind.AtsExPlugin) return true;
+            if (n.Kind != FileKind.AtsPlugin && n.Kind != FileKind.Library) return false;
+            if (n.Arch != null && n.Arch.Contains(".NET")) return true;
+            try { return PeInfo.Read(n.FullPath).IsManaged; } catch (Exception) { return false; }
+        }
+
+        /// <summary>
+        /// プラグインのフォルダの中身を、読み込まれるファイルとして加える(Log フォルダと *.log は除く)。
+        /// BveEX・.NET のプラグインは、依存する DLL・JSON などで指定する DLL・名前で読む画像を同じフォルダに置くことが多く、
+        /// 参照をたどるだけでは拾いきれないため(他の作者の路線の車両のプラグイン・マッププラグインで確認)。
+        /// </summary>
+        private static void AddPluginFolder(PublishPlan plan, RefNode dll, HashSet<string> own)
+        {
+            string folder = Path.GetDirectoryName(dll.FullPath);
+            bool recursive = PluginFolderRecursive(dll);
+            if (!plan.PluginFoldersDone.Add(folder + "|" + recursive)) return;
+            List<FileInfo> files = null;
+            if (recursive)
+            {
+                files = FileWalker.EnumerateFileInfos(folder, default, ascendingSubfolders: true).Take(MaxPluginFolderFiles + 1).ToList();
+                if (files.Count > MaxPluginFolderFiles) files = null; // 大きすぎる(共有のフォルダなど)
+            }
+            if (files == null) files = FileWalker.SafeInfo(() => new DirectoryInfo(folder).EnumerateFiles()).ToList();
+            foreach (var fi in files)
+            {
+                string sub = fi.FullName.Length > folder.Length ? fi.FullName.Substring(folder.Length) : "";
+                if (fi.Extension.Equals(".log", StringComparison.OrdinalIgnoreCase)) continue;
+                if (sub.IndexOf("\\Log\\", StringComparison.OrdinalIgnoreCase) >= 0 || sub.IndexOf("\\Logs\\", StringComparison.OrdinalIgnoreCase) >= 0) continue;
+                string rel = RelativeTo(fi.FullName, plan.ScenariosRoot);
+                if (rel == null || !own.Contains(TopFolder(rel))) continue;
+                if (!plan.Items.TryGetValue(rel, out var item))
+                {
+                    long size;
+                    try { size = fi.Length; } catch (Exception) { size = 0; }
+                    plan.Items[rel] = item = new PublishItem { Source = fi.FullName, Rel = rel, Size = size };
+                }
+                if (!item.Referenced) item.PluginFolder = true;
+                item.Referenced = true;
+                item.Checked = true;
+            }
         }
 
         // ------------------------------------------------------------------
@@ -392,6 +523,7 @@ namespace BveRefViewer
                         if (node.Note != null && node.Note.StartsWith(GuessedNotePrefix)) item.Note = node.Note;
                         if (node.Kind == FileKind.Model && node.Note != null && node.Note.Contains("テクスチャは未確認"))
                             plan.UncheckedModels.Add(rel); // 知らせは1行にまとめる(PublishPlan.AllWarnings)
+                        if (IsSelfContainedPlugin(node)) AddPluginFolder(plan, node, own);
                     }
                 }
             }
@@ -539,7 +671,8 @@ namespace BveRefViewer
             sb.AppendLine();
             sb.AppendLine("■ ファイル([x] まとめる / [ ] 含めない)");
             foreach (var i in plan.Items.Values.OrderBy(x => x.Rel, StringComparer.OrdinalIgnoreCase))
-                sb.AppendLine($"  [{(i.Checked ? "x" : " ")}] {i.Rel}" + (i.Manual ? "  (追加)" : !i.Referenced ? "  (読み込まれていない)" : "") + (i.Note != null ? "  " + i.Note : ""));
+                sb.AppendLine($"  [{(i.Checked ? "x" : " ")}] {i.Rel}" + (i.Manual ? "  (追加)" : !i.Referenced ? "  (読み込まれていない)" : "")
+                              + (i.PluginFolder ? "  (プラグインのフォルダ)" : "") + (i.Note != null ? "  " + i.Note : ""));
             return sb.ToString();
         }
     }
